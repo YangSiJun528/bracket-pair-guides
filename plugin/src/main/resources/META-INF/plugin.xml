@@ -16,12 +16,18 @@
             <li>Enable or disable installed matcher-capable language families.</li>
         </ul>
         <p>Recognition follows syntax tokens and the brace matcher provided by each installed language plugin rather than guessing from raw characters. Exact language and bracket support therefore depends on that plugin.</p>
-        <p>Verified with current IntelliJ IDEA, Android Studio, PyCharm, WebStorm, GoLand, RubyMine, RustRover, and DataGrip releases.</p>
+        <p>See the <a href="https://github.com/YangSiJun528/bracket-pair-guides/blob/main/docs/reference_language_support.md">IDE and language support matrix</a> for tested versions and known limitations.</p>
         <p>Configure the plugin under Settings | Editor | Bracket Pair Guides. Requires IntelliJ Platform 2024.1 or newer.</p>
         <p><a href="https://github.com/YangSiJun528/bracket-pair-guides#readme">Documentation</a> · <a href="https://github.com/YangSiJun528/bracket-pair-guides/issues">Report an issue</a></p>
     ]]></description>
 
     <change-notes><![CDATA[
+        <p><b>0.1.1</b></p>
+        <ul>
+            <li>Fixed bracket colors disappearing after a tab size change when the editor lost focus.</li>
+            <li>Fixed an analysis error when opening an empty file or deleting all its text. Brackets now receive colors on the first edit.</li>
+        </ul>
+        <p>Requires IntelliJ Platform 2024.1 or newer.</p>
         <p><b>0.1.0</b></p>
         <ul>
             <li>Improved responsiveness when editing large blocks by moving bracket analysis and guide recalculation into cancellable background tasks.</li>

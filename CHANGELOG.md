@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.1
+
+- Fixed bracket colors disappearing after a tab size change when the editor
+  lost focus.
+- Fixed an analysis error when opening an empty file or deleting all its text.
+  Brackets now receive colors on the first edit.
+
+Requires IntelliJ Platform 2024.1 or newer.
+
 ## 0.1.0
 
 - Improved responsiveness when editing large blocks by moving bracket analysis
