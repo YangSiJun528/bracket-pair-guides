@@ -31,6 +31,12 @@ interface GuideWork : AutoCloseable {
 
 interface GuideView {
     /**
+     * EDT, side-effect free. True only while this exact result is applied for the current demand.
+     * An applied refusal also counts, even though it has no BracketView.
+     */
+    fun isApplied(result: AnalysisResult): Boolean
+
+    /**
      * EDT, non-suspending.
      * May return obsolete after a synchronous SDK listener reenters.
      */

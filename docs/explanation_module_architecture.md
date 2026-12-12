@@ -55,6 +55,7 @@ classDiagram
     }
     class GuideView {
         <<interface>>
+        isApplied(result) Boolean
         applyAnalysis(update) ViewApplication
         applyRepair(update) ViewApplication
         reportNativeConflict(evidence)
