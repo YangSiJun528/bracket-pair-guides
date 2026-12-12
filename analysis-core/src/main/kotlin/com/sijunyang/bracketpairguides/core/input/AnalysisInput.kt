@@ -34,7 +34,8 @@ interface CalculationControl {
 
 data class DocumentFacts(val length: Int, val lineCount: Int, val tabSize: Int) {
     init {
-        require(length >= 0 && lineCount > 0 && tabSize > 0)
+        require(length >= 0 && lineCount >= 0 && tabSize > 0)
+        require(length == 0 || lineCount > 0) { "A nonempty document must contain at least one line" }
     }
 }
 

@@ -12,6 +12,7 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.ref.GCWatcher
 import com.sijunyang.bracketpairguides.model.AnalysisCoverage
+import com.sijunyang.bracketpairguides.model.OffsetRange
 import com.sijunyang.bracketpairguides.model.result.AnalysisResult
 import com.sijunyang.bracketpairguides.runtime.bootstrap.RuntimeGuideWorkFactory
 import com.sijunyang.bracketpairguides.runtime.capture.AnalysisCaptureObserver
@@ -79,8 +80,8 @@ class AnalysisSessionIdeContractTest : BasePlatformTestCase() {
         GuideChange.CONFIGURATION,
         NativeInterest(0, false),
     )
-    private fun open(context: CoroutineContext = Dispatchers.Default) {
-        myFixture.configureByText("RuntimeContract.java", "class C {\n  void f() { }\n}")
+    private fun open(context: CoroutineContext = Dispatchers.Default, text: String = "class C {\n  void f() { }\n}") {
+        myFixture.configureByText("RuntimeContract.java", text)
         parentJob = SupervisorJob()
         factory = RuntimeGuideWorkFactory(CoroutineScope(parentJob + context + observer))
         work = factory.attach(
@@ -123,6 +124,28 @@ class AnalysisSessionIdeContractTest : BasePlatformTestCase() {
         assertTrue("production worker did not settle", condition())
         assertNull(violation.get())
     }
+
+    fun testEmptyDocumentPublishesAnEmptyViewAndAcceptsTheFirstEdit() {
+        open(text = "")
+        work.reconcile(initial)
+        settle()
+
+        assertThat(publications).isOne()
+        val empty = (displayed.get() as AnalysisResult.Available).view
+        assertThat(empty.activePairAt(0)).isNull()
+        assertThat(empty.visibleTokens(OffsetRange(0, 0), 0, 10).size).isZero()
+
+        WriteCommandAction.runWriteCommandAction(project) {
+            myFixture.editor.document.insertString(0, "class C {}")
+        }
+        work.reconcile(initial.copy(revision = 1, guideRevision = 1, change = GuideChange.CONTENT))
+        settle()
+
+        assertThat(publications).isEqualTo(2)
+        val edited = (displayed.get() as AnalysisResult.Available).view
+        assertThat(edited.activePairAt(9)?.openOffset).isEqualTo(8)
+    }
+
     fun testReadsAreBackgroundAndPublicationIsEdtAndDuplicateDemandIsInert() {
         // The session must select a background dispatcher even when its caller supplies EDT.
         open(Dispatchers.EDT)
