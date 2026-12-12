@@ -4,10 +4,13 @@ Read [the rendering reference](reference_visual_testing.md) before changing
 Driver setup, fixture, scenarios or reviewed images. Use Linux x86-64; native
 macOS captures are not compatible with these baselines.
 
+Run Gradle with JDK 21. The Driver suite uses a JDK 25 toolchain, which Gradle
+can provision automatically.
+
 ## Compare against reviewed baselines
 
 ```sh
-export VISUAL_TEST_ENVIRONMENT=ideaIC-2024.2.6/linux-x64-xvfb96-darcula-scale1
+export VISUAL_TEST_ENVIRONMENT=ideaIU-2026.3.1/linux-x64-xvfb96-darcula-scale1
 export LANG=C.UTF-8 LC_ALL=C.UTF-8 TZ=UTC
 xvfb-run -a --auth-file "$HOME/.Xauthority" -s '-screen 0 1920x1080x24 -dpi 96 -nolisten tcp' ./gradlew :plugin:visualTest
 ```
@@ -69,7 +72,7 @@ and public native-conflict notification/balloon observations; captured images al
 do not replace those contracts. Investigate unexpected pixel changes;
 do not weaken equality or automatically copy candidates to make a failure pass.
 After review, copy the accepted images to
-`plugin/src/visualTest/resources/baselines/ideaIC-2024.2.6/linux-x64-xvfb96-darcula-scale1/`
+`plugin/src/visualTest/resources/baselines/ideaIU-2026.3.1/linux-x64-xvfb96-darcula-scale1/`
 using scenario names without the `-actual` suffix. Record the source revision,
 environment and review decision, then run comparison again.
 

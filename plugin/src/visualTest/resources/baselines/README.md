@@ -1,9 +1,13 @@
 # Reviewed visual contracts
 
-These twelve images replace the removed legacy suite under the approved redesign.
-They were captured and individually reviewed on IC 2024.2.6, Linux x86-64,
-Xvfb DPI 96, Darcula/New UI, JetBrains Mono 14, scale 1, en_US/UTC.
-The expected geometry and state are defined in `docs/reference_visual_testing.md`.
+IntelliJ IDEA 2026.3.1 (IU-263.8311.190) reproduced all twelve reviewed images
+from the 2024.2.6 suite at revision `108db63` with zero differing ARGB pixels.
+The version directory changed. The PNG files are byte-for-byte unchanged.
+The comparison used Linux x86-64, Xvfb at 96 DPI, Darcula, JetBrains Mono 14,
+scale 1 and en_US/UTC. See [the rendering reference](../../../../../docs/reference_visual_testing.md)
+for the test settings and expected results.
+
+## Original 2024.2.6 review
 
 Review evidence: `outputs/issue-97/redesign/driver/capture-04/baseline-review.json`,
 with the exact capture source manifest and image hashes. The capture also passed
