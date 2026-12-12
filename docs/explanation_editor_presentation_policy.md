@@ -12,13 +12,15 @@ Calculation answers which bracket pairs and guide geometry exist. Presentation d
 
 ## One presentation owner
 
-`ui.editor.EditorGuide` owns visible token windows, tracked pair markers, guide geometry, presentation revisions, and markup for one editor. It retains a read-only `BracketView` for rendering, while runtime owns source identity and accepted-result authority. UI owns no calculation job or coroutine scope.
+`ui.editor.EditorGuide` owns visible token windows, tracked pair markers, guide geometry, presentation revisions, and markup for one editor. It tracks the result applied to the editor and uses its read-only `BracketView` when available. Runtime owns source identity and accepted-result authority. UI owns no calculation job or coroutine scope.
 
 `GuideDemand` is the UI-owned desired-state contract. `EditorGuide` submits one complete demand when content, configuration, or presentation changes. It does not sequence full-analysis cancellation and repair scheduling. `GuideWork` hides that ordering; `GuideView` receives result and repair updates on EDT.
 
 Losing focus removes active guides and endpoint emphasis while token colors and a current view remain available in the visible editor. Regaining activity can reuse the current result. Hiding removes markup and revokes background work and publication authority; UI releases its view and runtime releases the accepted result. Returning to a visible editor requests fresh background analysis, so guides appear when current results arrive.
 
-On becoming visible, runtime validates the suspended result against current document, highlighter, file type, tab size, requested coverage, language selection, semantic environment and file-size eligibility. Only runtime can approve synchronous EDT reapplication with the new demand revision. UI does not retain or independently trust a hidden `BracketView`. Content or disabled-language changes, no pair-dependent coverage, and close discard the suspended entry. Ordinary writes to another document do not alone invalidate a result. Reentrant SDK rendering still requires post-callback validation before acceptance. A late result must satisfy current demand and presentation ownership before it can display anything.
+A tab-size change preserves token colors and active-pair queries. If guide positions are requested, the editor hides the old guide and stops reading its indexed positions until runtime supplies a current result. If guides are disabled, the editor checks the layout again when they are enabled.
+
+`GuideView.isApplied` reports whether the exact result instance has committed and still serves the current demand. This includes an applied refusal, which has no `BracketView`. A candidate used during reentrant rendering cannot satisfy this check until its frame commits.
 
 ## Rendering can reenter
 

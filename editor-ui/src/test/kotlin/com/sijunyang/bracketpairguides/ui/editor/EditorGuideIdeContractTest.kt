@@ -50,6 +50,7 @@ import com.sijunyang.bracketpairguides.ui.work.GuideWork
 import com.sijunyang.bracketpairguides.ui.work.GuideWorkFactory
 import com.sijunyang.bracketpairguides.ui.work.RepairUpdate
 import com.sijunyang.bracketpairguides.ui.work.ViewApplication
+import org.assertj.core.api.Assertions.assertThat
 
 /** Real SDK markup lifetime, exercised through the UI-owned port without runtime/core. */
 class EditorGuideIdeContractTest : BasePlatformTestCase() {
@@ -131,12 +132,15 @@ class EditorGuideIdeContractTest : BasePlatformTestCase() {
         }
     }
 
-    private fun openIndentation(tabs: Boolean = false): Pair<BracketGuidePreferences, RangeHighlighter> {
+    private fun openIndentation(
+        tabs: Boolean = false,
+        useEventAdapter: Boolean = true,
+    ): Pair<BracketGuidePreferences, RangeHighlighter> {
         if (::guide.isInitialized) closeOwnedGuide()
         val body = if (tabs) "\t\t\t" else "            "
         val closing = if (tabs) "\t\t" else "        "
         val preferences = BracketGuidePreferences(colorBracketTokens = false, showActivePairBorder = true)
-        open(preferences, "class C {\n    void f() {\n${body}work();\n${closing}}\n}", useEventAdapter = true)
+        open(preferences, "class C {\n    void f() {\n${body}work();\n${closing}}\n}", useEventAdapter = useEventAdapter)
         val editor = myFixture.editor
         editor.component.setSize(800, 600)
         editor.component.doLayout()
@@ -188,6 +192,41 @@ class EditorGuideIdeContractTest : BasePlatformTestCase() {
         assertEquals(1, myFixture.editor.markupModel.allHighlighters.count { it.customRenderer is BracketGuideDrawing })
         assertNotNull(demands.last().repair)
         assertTrue(demands.last().repair!!.exact)
+    }
+
+    fun testFirstCaretEventAfterDaemonRefreshKeepsTheNewTabPosition() {
+        openIndentation(tabs = true, useEventAdapter = false)
+        myFixture.editor.settings.setTabSize(8)
+        assertThat(myFixture.editor.settings.getTabSize(project)).isEqualTo(8)
+        val fresh = currentIndentationGuide().copy(guideColumn = 16)
+        val result = available(fresh.pair, fresh)
+        guide.applyAnalysis(AnalysisUpdate(demands.last().revision, result))
+
+        guide.caretMoved()
+        assertThat(guide.isApplied(result)).isTrue()
+        assertThat(demands.last().repair).isNull()
+        val renderers = myFixture.editor.markupModel.allHighlighters.mapNotNull { it.customRenderer as? BracketGuideDrawing }
+        assertThat(renderers.map { it.guide }).containsExactly(fresh)
+    }
+
+    fun testTabChangeWhileGuidesAreDisabledCannotRestoreOldPositions() {
+        val (preferences, _) = openIndentation(tabs = true)
+        val editor = myFixture.editor
+        val pair = currentIndentationGuide().pair
+        guide.updateOptions(preferences.copy(showActiveGuide = false), false)
+        editor.settings.setTabSize(8)
+        guide.visibleAreaChanged()
+        guide.updateOptions(preferences, false)
+        guide.caretMoved()
+        assertThat(editor.markupModel.allHighlighters.filter { it.customRenderer is BracketGuideDrawing }).isEmpty()
+        assertThat(demands.last().repair?.pair).isEqualTo(pair)
+
+        val fresh = BracketGuide(pair, 16, 3)
+        val result = available(pair, fresh)
+        guide.applyAnalysis(AnalysisUpdate(demands.last().revision, result))
+        assertThat(guide.isApplied(result)).isTrue()
+        val renderer = editor.markupModel.allHighlighters.mapNotNull { it.customRenderer as? BracketGuideDrawing }.single()
+        assertThat(renderer.guide).isEqualTo(fresh)
     }
 
     fun testPendingGuideKeepsRendererUntilCurrentRepairAndRejectsOlderRepair() {
@@ -1023,6 +1062,16 @@ class EditorGuideIdeContractTest : BasePlatformTestCase() {
         assertEquals(ViewApplication.OBSOLETE, guide.applyAnalysis(AnalysisUpdate(demands.last().revision, result)))
         assertEmpty(myFixture.editor.markupModel.allHighlighters.toList())
     }
+    fun testAppliedRefusalIsIdentifiedByInstanceUntilHidden() {
+        open()
+        val refusal = AnalysisResult.Unavailable(demands.last().coverage, AnalysisLimit.PAIR_CAPACITY)
+        guide.applyAnalysis(AnalysisUpdate(demands.last().revision, refusal))
+        assertThat(guide.isApplied(refusal)).isTrue()
+        assertThat(guide.isApplied(refusal.copy())).isFalse()
+        guide.updateSurface(EditorCapabilities.MAIN, EditorActivity.INACTIVE)
+        assertThat(guide.isApplied(refusal)).isFalse()
+    }
+
     fun testRenderingFailurePropagatesAndLeavesNoMarkup() {
         open()
         val expected = IllegalStateException("semantic query failed")
@@ -1042,6 +1091,7 @@ class EditorGuideIdeContractTest : BasePlatformTestCase() {
         } catch (actual: IllegalStateException) {
             assertSame(expected, actual)
         }
+        assertThat(guide.isApplied(result)).isFalse()
         assertEmpty(myFixture.editor.markupModel.allHighlighters.toList())
     }
 }

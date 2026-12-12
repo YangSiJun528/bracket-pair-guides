@@ -28,6 +28,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import org.assertj.core.api.Assertions.assertThat
+import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
@@ -42,6 +44,7 @@ class AnalysisSessionIdeContractTest : BasePlatformTestCase() {
     private val entered = AtomicInteger()
     private val violation = AtomicReference<String?>()
     private var publications = 0
+    private var displayed = WeakReference<AnalysisResult>(null)
     private var onApply: ((AnalysisUpdate) -> Unit)? = null
     private var viewResponse = ViewApplication.APPLIED
     private val observer = object : AnalysisCaptureObserver() {
@@ -83,10 +86,13 @@ class AnalysisSessionIdeContractTest : BasePlatformTestCase() {
         work = factory.attach(
             myFixture.editor,
             object : GuideView {
+                override fun isApplied(result: AnalysisResult): Boolean = displayed.get() === result
+
                 override fun applyAnalysis(update: AnalysisUpdate): ViewApplication {
                     assertTrue(ApplicationManager.getApplication().isDispatchThread)
                     publications++
                     onApply?.invoke(update)
+                    if (viewResponse == ViewApplication.APPLIED) displayed = WeakReference(update.result)
                     return viewResponse
                 }
                 override fun applyRepair(update: RepairUpdate): ViewApplication = ViewApplication.APPLIED
@@ -130,6 +136,86 @@ class AnalysisSessionIdeContractTest : BasePlatformTestCase() {
         assertEquals(count, entered.get())
         assertEquals(1, publications)
     }
+
+    private fun discardAppliedResult(): AnalysisResult {
+        open()
+        work.reconcile(initial)
+        await { publications == 1 }
+        settle()
+        val result = checkNotNull(displayed.get())
+        displayed.clear()
+        return result
+    }
+
+    fun testDiscardedViewReceivesTheAcceptedResultWithoutAnotherCapture() {
+        val original = discardAppliedResult()
+        val captures = entered.get()
+        var received: AnalysisUpdate? = null
+        onApply = { received = it }
+        val next = initial.copy(revision = 1, change = GuideChange.PRESENTATION)
+        work.reconcile(next)
+        work.refresh()
+        settle()
+        assertThat(received?.result).isSameAs(original)
+        assertThat(received?.demandRevision).isEqualTo(1L)
+        work.reconcile(next)
+        work.refresh()
+        settle()
+        assertThat(publications).isEqualTo(2)
+        assertThat(entered.get()).isEqualTo(captures)
+    }
+
+    fun testRefreshRetriesRejectedReapplicationWithoutRecapturing() {
+        val original = discardAppliedResult()
+        val captures = entered.get()
+        viewResponse = ViewApplication.OBSOLETE
+        work.refresh()
+        settle()
+        assertThat(publications).isEqualTo(2)
+        assertThat(displayed.get()).isNull()
+
+        viewResponse = ViewApplication.APPLIED
+        work.refresh()
+        settle()
+        assertThat(displayed.get()).isSameAs(original)
+        assertThat(entered.get()).isEqualTo(captures)
+    }
+
+    fun testReapplyingColorsDoesNotCertifyGuidePositionsForANewTabSize() {
+        val original = discardAppliedResult()
+        val captures = entered.get()
+        val settings = myFixture.editor.settings
+        val tabSize = settings.getTabSize(project)
+        try {
+            settings.setTabSize(if (tabSize == 2) 4 else 2)
+            work.reconcile(initial.copy(revision = 1, coverage = AnalysisCoverage(true, false, false)))
+            settle()
+            assertThat(displayed.get()).isSameAs(original)
+            assertThat(entered.get()).isEqualTo(captures)
+
+            work.reconcile(initial.copy(revision = 2))
+            settle()
+            assertThat(displayed.get()).isNotNull().isNotSameAs(original)
+            assertThat(entered.get()).isGreaterThan(captures)
+        } finally {
+            settings.setTabSize(tabSize)
+        }
+    }
+
+    fun testEnvironmentChangeDuringReapplicationRequiresFreshAnalysis() {
+        val original = discardAppliedResult()
+        val captures = entered.get()
+        onApply = {
+            onApply = null
+            invalidateFileTypeEnvironment()
+        }
+        work.refresh()
+        await { publications == 3 }
+        settle()
+        assertThat(displayed.get()).isNotNull().isNotSameAs(original)
+        assertThat(entered.get()).isGreaterThan(captures)
+    }
+
     fun testReentrantEditCannotAcceptOldResult() {
         open()
         var latest: AnalysisUpdate? = null
@@ -190,9 +276,13 @@ class AnalysisSessionIdeContractTest : BasePlatformTestCase() {
         var latestA: AnalysisUpdate? = null
         var latestB: AnalysisUpdate? = null
         fun view(receive: (AnalysisUpdate) -> Unit): GuideView = object : GuideView {
+            private var displayed: AnalysisResult? = null
+            override fun isApplied(result: AnalysisResult): Boolean = displayed === result
+
             override fun applyAnalysis(update: AnalysisUpdate): ViewApplication {
                 assertTrue(ApplicationManager.getApplication().isDispatchThread)
                 receive(update)
+                displayed = update.result
                 return ViewApplication.APPLIED
             }
             override fun applyRepair(update: RepairUpdate) = ViewApplication.APPLIED
@@ -418,6 +508,8 @@ class AnalysisSessionIdeContractTest : BasePlatformTestCase() {
         assertEquals(count, entered.get())
     }
     private class PayloadView(private val payload: ByteArray) : GuideView {
+        override fun isApplied(result: AnalysisResult): Boolean = false
+
         override fun applyAnalysis(update: AnalysisUpdate): ViewApplication {
             payload[0] = 1
             return ViewApplication.APPLIED

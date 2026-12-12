@@ -141,9 +141,11 @@ internal class EditorAnalysisSession(
         if (expired() || !requested.visible || !requested.coverage.pairs) return
         val source = SourceIdentity.capture(editor, requested, attached.calculation)
         val environmentRevision = reads.environmentRevision
-        if (!sourceIsTooLarge() && accepted?.let {
-                it.environmentRevision == environmentRevision && it.covers(source, requested.coverage, editor, calculation)
-            } == true) return
+        val reusable = accepted?.takeIf {
+            !sourceIsTooLarge() && it.environmentRevision == environmentRevision &&
+                it.covers(source, requested.coverage, editor, calculation)
+        }
+        if (reusable != null && view.isApplied(reusable.result)) return
         if (fullJob?.isActive == true && fullEnvironmentRevision == environmentRevision && fullSource?.matches(editor, calculation, requested.coverage.guidePosition) == true &&
             fullCoverage?.includes(requested.coverage) == true) return
         fullJob?.cancel()
@@ -160,9 +162,12 @@ internal class EditorAnalysisSession(
             var retry = false
             try {
                 val control = control(fullTicket, ticket, epoch)
-                val refused = readAction { sourceIsTooLarge() }
-                val result = if (refused) AnalysisResult.Unavailable(requested.coverage, AnalysisLimit.IDE_CODE_INSIGHT_FILE_SIZE)
-                else calculation.calculator.analyze(EditorSource(editor, source, reads, control, calculation), requested.coverage, control)
+                // Reapply a lost presentation through the same ticket and EDT approval as a fresh result.
+                val result = reusable?.result ?: if (readAction { sourceIsTooLarge() }) {
+                    AnalysisResult.Unavailable(requested.coverage, AnalysisLimit.IDE_CODE_INSIGHT_FILE_SIZE)
+                } else {
+                    calculation.calculator.analyze(EditorSource(editor, source, reads, control, calculation), requested.coverage, control)
+                }
                 withContext(Dispatchers.EDT + modality) {
                     control.checkCanceled()
                     val current = demand ?: return@withContext
@@ -182,7 +187,7 @@ internal class EditorAnalysisSession(
                         // EDT cannot interleave another supported document write in this commit turn.
                         if (applied == ViewApplication.APPLIED && sourceCurrent && !closed.get() && root.isActive &&
                             fullTicket.get() == ticket && sourceEpoch.get() == epoch && demand === latest)
-                            accepted = Accepted(source, requested.coverage, result, environmentRevision)
+                            accepted = reusable ?: Accepted(source, requested.coverage, result, environmentRevision)
                     }
                 }
             } catch (_: SourceChanged) { retry = true }

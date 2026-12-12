@@ -12,7 +12,9 @@ The [module architecture](explanation_module_architecture.md) explains compiler 
 
 Work starts on `Dispatchers.Default` without inheriting a caller's read action. Full analysis starts without a debounce delay for every editor kind; semantic supersession cancels immediately. Repair starts immediately and has a separate ticket. Hidden demands revoke all work lanes and publication authority and release the accepted result. Editor/project/application lifetime and explicit close revoke publication and release attachments.
 
-Visibility return requests fresh background analysis through the normal scheduling path. While visible, an accepted result can satisfy another request when content revision, highlighter/file type, tab size, coverage, language selection, semantic-environment generation and current file-size eligibility still match. Source and lifecycle authority are checked again after potentially reentrant SDK effects.
+Returning to a visible editor requests fresh background analysis. While visible, runtime checks the content revision, highlighter, file type, coverage, language selection, semantic environment and file-size eligibility before reusing an accepted result. Tab size must match when the demand includes guide positions.
+
+For both reconciliation and daemon refresh, runtime also asks `GuideView.isApplied` on the EDT whether the same immutable result is still applied for the current demand. If so, it skips publication. If the view lost a reusable result, runtime sends it again with the current demand revision without recapturing tokens or rebuilding indexes. Reapplication uses the same cancellation ticket and pre- and post-render validity checks as fresh analysis. It preserves the original source and coverage even when a narrower demand triggered the update.
 
 The global write epoch used to restart bounded capture is separate from the semantic-environment generation used for result reuse. A write to an unrelated document can require a capture retry but does not by itself make an accepted result obsolete. Document changes and relevant language/plugin environment changes invalidate reuse.
 

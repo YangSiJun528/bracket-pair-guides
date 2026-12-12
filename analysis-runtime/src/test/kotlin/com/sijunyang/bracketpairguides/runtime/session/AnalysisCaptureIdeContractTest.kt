@@ -101,6 +101,8 @@ class AnalysisCaptureIdeContractTest : BasePlatformTestCase() {
         work = factory.attach(
             editor,
             object : GuideView {
+                override fun isApplied(result: AnalysisResult): Boolean = latest?.result === result
+
                 override fun applyAnalysis(update: AnalysisUpdate): ViewApplication {
                     assertTrue(ApplicationManager.getApplication().isDispatchThread)
                     published++
