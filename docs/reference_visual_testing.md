@@ -99,9 +99,9 @@ opens the real dialog, edits the fixture, and observes SDK markup/notifications.
 
 | Property | Pin |
 |---|---|
-| IDE | IC 2024.2.6 / build 242.26775.15 |
-| Starter/Driver | 242.26775.15 |
-| Test JVM | Java 21 |
+| IDE | IU 2026.3.1 / build 263.8311.190 |
+| Starter/Driver | 263.8311.190 |
+| Driver JVM | Java 25 |
 | Production target | Java 17, Kotlin language/API 1.9 |
 | Host | Linux x86-64, Xvfb, DPI 96 |
 | Theme/UI | Darcula, New UI |
@@ -112,7 +112,15 @@ opens the real dialog, edits the fixture, and observes SDK markup/notifications.
 | Crop | editor `(0,1,220,239)` |
 | Locale/time zone | en_US / UTC |
 | Chrome | sticky lines, Code Vision and intention bulb disabled |
+| Caret | painting and the editor animation cache disabled in the Driver IDE |
 | Fixture | `plugin/src/visualTest/testData/Contract.java` |
+
+Driver waits for startup activity before opening the fixture so that a first-run
+tab cannot take focus during analysis. The test reads the editor's screen
+coordinates from Driver and captures that rectangle with AWT Robot on Xvfb.
+On build 263.8311.190, cached caret frames changed 145 text pixels around the
+caret after the A/B/A/C/A cycle. Disabling that cache in the screenshot process
+preserves the same text rendering as the initial full paint.
 
 Exact equality of dimensions and every ARGB pixel is the only image oracle.
 There are no tolerances, percentage deltas or previous-run acceptance. Initial

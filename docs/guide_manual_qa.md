@@ -1,6 +1,7 @@
 # Check native highlighting and conflict notifications
 
-Run the ordinary development sandbox from the repository root:
+Launch IntelliJ IDEA 2026.3.1 from the repository root with the **Run Plugin**
+configuration or the following command.
 
 ```shell
 ./gradlew :plugin:runIde
