@@ -2,6 +2,8 @@
 
 ## 0.1.1
 
+- Reduced guide lag when using Tab or Shift+Tab to change indentation, even
+  in large blocks.
 - Fixed bracket colors disappearing after a tab size change when the editor
   lost focus.
 - Fixed an analysis error when opening an empty file or deleting all its text.
