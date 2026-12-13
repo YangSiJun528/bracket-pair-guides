@@ -3,6 +3,8 @@ package com.sijunyang.bracketpairguides.ui.presentation
 import com.intellij.openapi.editor.Editor
 import com.sijunyang.bracketpairguides.model.BracketGuide
 import com.sijunyang.bracketpairguides.model.BracketPair
+import com.sijunyang.bracketpairguides.model.result.BracketView
+import com.sijunyang.bracketpairguides.model.result.GuideEdits
 import com.sijunyang.bracketpairguides.ui.preferences.BracketGuidePreferences
 import com.sijunyang.bracketpairguides.ui.presentation.RenderFrames.Frame
 
@@ -14,6 +16,7 @@ internal class ActiveGuidePresentation(
     private val trackedPair = TrackedBracketPair(editor)
     private var pendingAnchorLine: Int? = null
     private var repairPending = false
+    private var guideEdits: GuideEdits? = null
     private val markup = ActivePairMarkup(editor, onDisplayedMultilineVerticalGuide)
 
     val currentPair: BracketPair?
@@ -69,6 +72,7 @@ internal class ActiveGuidePresentation(
                 allowGuideFallback = allowGuideFallback,
                 preferences = preferences,
             )
+        guideEdits = null
         trackedPair.track(pair, guide)
         if (indexedGuide != null || pair.openLine == pair.closeLine) repairPending = false
         pendingAnchorLine = if (guide == null) currentAnchorLine else null
@@ -115,9 +119,10 @@ internal class ActiveGuidePresentation(
         trackedPair.refresh(pair, guide)
     }
 
-    /** Retain tracked geometry while an affected position is repaired independently. */
+    /** Keep the last complete drawing when this edit cannot establish the current position. */
     fun refreshAfterDocumentChange(
         change: DocumentChange,
+        previousView: BracketView?,
         caretOffset: Int,
         preferences: BracketGuidePreferences,
         frame: Frame,
@@ -138,30 +143,40 @@ internal class ActiveGuidePresentation(
         }
 
         val previousGuide = currentGuide()
-        val guide =
-            when {
-                !preferences.enabled || !preferences.showsGuide -> {
+        val visible = preferences.enabled && preferences.showsGuide
+        val previousEdits = guideEdits
+        guideEdits = null
+        val guide = when {
+            !visible -> null
+
+            pair.openLine == pair.closeLine -> BracketGuide(pair, guideColumn = 0)
+
+            repairPending || previousGuide == null -> null
+
+            else -> {
+                val edits = if (change.horizontalWhitespaceOnly) {
+                    previousView?.guideEdits(previousPair) ?: previousEdits
+                } else {
                     null
                 }
-
-                pair.openLine == pair.closeLine -> {
-                    BracketGuide(pair, guideColumn = 0)
-                }
-
-                else -> {
-                    GuidePositionFallback.guideAfterChange(
-                        editor = editor,
-                        pair = pair,
-                        previousPair = previousPair,
-                        previous = previousGuide,
-                        currentAnchorLine = trackedPair.anchorLine,
-                        change = change,
-                    )
-                }
+                frame.check()
+                val updated = edits?.let { GuidePositionFallback.updateIndentation(editor, pair, change, it) }
+                frame.check()
+                if (updated != null) guideEdits = edits
+                updated ?: GuidePositionFallback.guideAfterChange(
+                    editor = editor,
+                    pair = pair,
+                    previousPair = previousPair,
+                    previous = previousGuide,
+                    currentAnchorLine = trackedPair.anchorLine,
+                    change = change,
+                )
             }
-        repairPending = pair.openLine != pair.closeLine && (repairPending || guide == null)
+        }
+        frame.check()
+        repairPending = pair.openLine != pair.closeLine && guide == null
         val displayed = guide ?: previousGuide
-            ?.takeIf { preferences.enabled && preferences.showsGuide && pair.openLine < pair.closeLine }
+            ?.takeIf { visible && pair.openLine < pair.closeLine }
             ?.copy(
                 pair = pair,
                 anchorLine = (trackedPair.anchorLine ?: previousGuide.anchorLine).coerceIn(
@@ -180,6 +195,7 @@ internal class ActiveGuidePresentation(
 
     fun hideGuide(frame: Frame) {
         frame.check()
+        guideEdits = null
         pendingAnchorLine = guideAnchorLine
         currentPair?.let { trackedPair.refresh(it, null) }
         markup.clearGuide(frame)
@@ -197,6 +213,7 @@ internal class ActiveGuidePresentation(
 
     fun clear(preserveGuide: Boolean, frame: Frame? = null) {
         frame?.check()
+        guideEdits = null
         trackedPair.clear()
         pendingAnchorLine = null
         repairPending = false

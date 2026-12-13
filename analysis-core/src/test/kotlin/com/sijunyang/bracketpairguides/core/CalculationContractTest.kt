@@ -13,6 +13,7 @@ import com.sijunyang.bracketpairguides.core.input.TokenRole
 import com.sijunyang.bracketpairguides.model.AnalysisCoverage
 import com.sijunyang.bracketpairguides.model.AnalysisLimit
 import com.sijunyang.bracketpairguides.model.BraceMatcherAvailability
+import com.sijunyang.bracketpairguides.model.BracketGuide
 import com.sijunyang.bracketpairguides.model.BracketPair
 import com.sijunyang.bracketpairguides.model.OffsetRange
 import com.sijunyang.bracketpairguides.model.result.AnalysisResult
@@ -182,7 +183,37 @@ class CalculationContractTest {
         assertThat(result.limit).isEqualTo(AnalysisLimit.GUIDE_CAPACITY)
         assertThat(result.coverage).isEqualTo(AnalysisCoverage(true, true, false))
         assertThat(result.view.activePairAt(1)).isNotNull()
+        assertThat(result.view.guideEdits(checkNotNull(result.view.activePairAt(1)))).isNull()
         assertThat(result.view.visibleTokens(OffsetRange(0, input.text.length), 1, 10).size).isEqualTo(2)
+        assertThat(input.prefixRequests).isEmpty()
+    }
+
+    @Test fun incrementalIndentationMatchesFullScansAcrossBlockBoundariesAndEditors() = runBlocking<Unit> {
+        // Shorter indentation outside the nested pair must never participate in its edge blocks.
+        val input = RecordedInput("{\nx\n  {\n" + "            x\n".repeat(10_000) + "        }\ny\n}")
+        val view = available(input).view
+        val pair = checkNotNull(view.activePairAt(input.text.indexOf('}', 1)))
+        val initial = BracketGuide(pair, 8, pair.closeLine)
+        assertThat(view.guideFor(pair)).isEqualTo(initial)
+        val edits = checkNotNull(view.guideEdits(pair))
+        val other = checkNotNull(view.guideEdits(pair))
+        input.prefixRequests.clear()
+        val columns = IntArray(pair.closeLine + 1) { 12 }
+        columns[pair.closeLine] = 8
+        fun update(line: Int, column: Int?) {
+            columns[line] = column ?: Int.MAX_VALUE
+            val anchor = (pair.openLine + 1..pair.closeLine).minBy { columns[it] }
+            assertThat(edits.update(pair, line, column)).isEqualTo(BracketGuide(pair, columns[anchor], anchor))
+        }
+        update(pair.closeLine, 16)
+        update(pair.openLine + 1, 20)
+        for (line in listOf(256, 257, 512, 513, 9984, 9985)) update(line, 4)
+        for (line in listOf(256, 257, 512, 513, 9984, 9985)) update(line, null)
+        val random = Random(783)
+        repeat(500) { update(pair.openLine + 1 + random.nextInt(10_000), random.nextInt(32)) }
+        assertThat(edits.update(pair.copy(closeLine = pair.closeLine + 1), pair.closeLine, 1)).isNull()
+        assertThat(other.update(pair, 512, 10)).isEqualTo(initial)
+        assertThat(view.guideFor(pair)).isEqualTo(initial)
         assertThat(input.prefixRequests).isEmpty()
     }
 

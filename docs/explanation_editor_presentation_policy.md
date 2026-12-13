@@ -32,9 +32,13 @@ This design localizes ownership rules; it does not make synchronous listener beh
 
 ## Edits and immediate repair
 
-A document callback updates tracked endpoints synchronously before submitting one content demand. A surviving tracked pair can retain its current renderer while background work calculates the edited guide position. This applies to document changes regardless of whether they came from spaces, tabs, replacement, or a multiline paste. No input-specific cache or indentation scan is added to presentation.
+A document callback updates tracked endpoints synchronously before submitting one content demand. When a tracked multiline pair has an exact indentation index, an edit containing only spaces or tabs can move the guide during that callback, regardless of the pair's span.
 
-`GuidePositionFallback` still proves unchanged geometry for same-line pairs, edits outside a tracked pair, and admitted horizontal-whitespace changes strictly to the right of the existing guide column. The existing 256-character event-fragment and 4,096-character coordinate-prefix admission limits remain. If the proof fails, presentation replays the last complete visible guide drawing while tracked endpoints and repair interest continue to update. It does not connect an old guide column to newly moved endpoints. A current repair or authoritative guide replaces the frozen drawing in one paint; until then the whole line can remain at its former position.
+The UI reads the edited line's indentation in SDK columns and sends it to an editor-local `GuideEdits` instance. Blank lines have no column. The first edit starts from the last accepted immutable index. Further edits update the same private copy of each touched block, including lines deeper than the current guide that could later become the minimum. Core updates the minimum tree and selects the earliest nonblank line with minimum indentation through the closing line. Full analysis still runs for the new revision.
+
+The UI discards this edit state on a new result, layout invalidation, lost pair or unsupported edit. It admits up to 256 combined event-fragment characters and a 4,096-character indentation prefix. Without a usable index, edits outside a tracked pair and admitted whitespace edits strictly to the right of the guide column can still preserve known geometry.
+
+If the position remains unresolved, presentation replays the last complete visible guide drawing while tracked endpoints and repair interest continue to update. A current repair or authoritative guide replaces the frozen drawing in one paint.
 
 The renderer retains one vector outline for the visible area, generated independently of a partial repaint clip. It stores no screen bitmap and performs no extra indentation analysis. Without a prior valid drawing it waits for current geometry. Scrolling, viewport resizing, font/scale or soft-wrap setting changes, folding and inlay changes discard that drawing; normal rendering resumes when current geometry arrives. The snapshot is cleared with its owning markup.
 

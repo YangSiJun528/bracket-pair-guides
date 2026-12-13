@@ -2,6 +2,7 @@ package com.sijunyang.bracketpairguides.core.internal
 
 import com.sijunyang.bracketpairguides.model.BracketGuide
 import com.sijunyang.bracketpairguides.model.BracketPair
+import com.sijunyang.bracketpairguides.model.result.GuideEdits
 
 /**
  * Precomputes indentation once for the multiline-pair query envelope and
@@ -16,25 +17,42 @@ internal class GuidePositionIndex private constructor(
     private val blockTreeBase: Int,
     private val blockMinimumTree: LongArray,
 ) {
-    fun guideForOrNull(pair: BracketPair): BracketGuide? {
-        if (lineCount == 0 || pair.openLine >= pair.closeLine) return null
+    fun guideForOrNull(pair: BracketPair): BracketGuide? = if (covers(pair)) guideForRange(pair) else null
 
-        val firstCandidateLine = lineAfterOpenOrClose(pair.openLine, pair.closeLine)
-        val lastIndexedLine = baseLine + lineCount - 1
-        if (firstCandidateLine < baseLine ||
-            pair.closeLine > lastIndexedLine
-        ) {
-            return null
+    fun editsFor(pair: BracketPair): GuideEdits? = if (covers(pair)) Edits(pair.openLine, pair.closeLine) else null
+
+    private fun covers(pair: BracketPair): Boolean =
+        pair.openLine < pair.closeLine && pair.openLine + 1 >= baseLine && pair.closeLine <= baseLine + lineCount - 1
+
+    /** Share only this immutable indentation index. Each editor owns its changed blocks and ancestor minima. */
+    private inner class Edits(private val openLine: Int, private val closeLine: Int) : GuideEdits {
+        val blocks = HashMap<Int, IntArray>()
+        val minima = HashMap<Int, Long>()
+
+        override fun update(pair: BracketPair, line: Int, column: Int?): BracketGuide? {
+            if (pair.openLine != openLine || pair.closeLine != closeLine || line <= openLine || line > closeLine) {
+                return null
+            }
+            val relative = line - baseLine
+            val block = relative / LINES_PER_BLOCK
+            val first = block * LINES_PER_BLOCK
+            val values = blocks.getOrPut(block) {
+                indentationByLine.copyOfRange(first, minOf(first + LINES_PER_BLOCK, lineCount))
+            }
+            values[relative - first] = column ?: VisualColumn.BLANK_LINE_COLUMN
+            var node = blockTreeBase + block
+            minima[node] = minimumLineEntry(first, first + values.size, this)
+            while (node > 1) {
+                node /= 2
+                minima[node] = minOf(blockMinimum(node * 2, this), blockMinimum(node * 2 + 1, this))
+            }
+            return guideForRange(pair, this)
         }
-        return guideForRange(
-            pair,
-            firstLine = firstCandidateLine,
-            lastLine = pair.closeLine,
-        )
     }
 
-    private fun guideForRange(pair: BracketPair, firstLine: Int, lastLine: Int): BracketGuide {
-        val minimum = minimumEntry(firstLine, lastLine)
+    private fun guideForRange(pair: BracketPair, edits: Edits? = null): BracketGuide {
+        val firstLine = pair.openLine + 1
+        val minimum = minimumEntry(firstLine, pair.closeLine, edits)
         val column = entryColumn(minimum)
         return if (column == VisualColumn.BLANK_LINE_COLUMN) {
             BracketGuide(pair, guideColumn = 0, anchorLine = firstLine)
@@ -43,16 +61,9 @@ internal class GuidePositionIndex private constructor(
         }
     }
 
-    private fun minimumEntry(firstLine: Int, lastLine: Int): Long {
-        if (lineCount == 0 || firstLine > lastLine) return NO_INDENT_ENTRY
-
-        val lastIndexedLine = baseLine + lineCount - 1
-        val boundedFirstLine = maxOf(firstLine, baseLine)
-        val boundedLastLine = minOf(lastLine, lastIndexedLine)
-        if (boundedFirstLine > boundedLastLine) return NO_INDENT_ENTRY
-
-        val firstRelativeLine = boundedFirstLine - baseLine
-        val afterLastRelativeLine = boundedLastLine - baseLine + 1
+    private fun minimumEntry(firstLine: Int, lastLine: Int, edits: Edits?): Long {
+        val firstRelativeLine = firstLine - baseLine
+        val afterLastRelativeLine = lastLine - baseLine + 1
         val firstFullBlock = firstBlockAtOrAfter(firstRelativeLine)
         val afterLastFullBlock = afterLastRelativeLine / LINES_PER_BLOCK
         val firstFullBlockLine = firstFullBlock * LINES_PER_BLOCK
@@ -63,43 +74,51 @@ internal class GuidePositionIndex private constructor(
         minimum =
             minOf(
                 minimum,
-                minimumLineEntry(firstRelativeLine, afterLeftEdge),
+                minimumLineEntry(firstRelativeLine, afterLeftEdge, edits),
             )
         if (firstFullBlock < afterLastFullBlock) {
             minimum =
                 minOf(
                     minimum,
-                    minimumBlockEntry(firstFullBlock, afterLastFullBlock),
+                    minimumBlockEntry(firstFullBlock, afterLastFullBlock, edits),
                 )
         }
         val firstRightEdge = maxOf(afterLeftEdge, afterLastFullBlockLine)
         minimum =
             minOf(
                 minimum,
-                minimumLineEntry(firstRightEdge, afterLastRelativeLine),
+                minimumLineEntry(firstRightEdge, afterLastRelativeLine, edits),
             )
         return minimum
     }
 
-    private fun minimumLineEntry(firstLine: Int, afterLastLine: Int): Long {
+    /** Each edge or changed leaf lies entirely inside one block. */
+    private fun minimumLineEntry(firstLine: Int, afterLastLine: Int, edits: Edits?): Long {
+        if (firstLine >= afterLastLine) return NO_INDENT_ENTRY
+        val block = firstLine / LINES_PER_BLOCK
+        val changed = edits?.blocks?.get(block)
+        val values = changed ?: indentationByLine
+        val start = if (changed == null) 0 else block * LINES_PER_BLOCK
         var minimum = NO_INDENT_ENTRY
         for (line in firstLine until afterLastLine) {
             minimum =
                 minOf(
                     minimum,
-                    entry(indentationByLine[line], baseLine + line),
+                    entry(values[line - start], baseLine + line),
                 )
         }
         return minimum
     }
 
-    private fun minimumBlockEntry(firstBlock: Int, afterLastBlock: Int): Long {
+    private fun blockMinimum(node: Int, edits: Edits?): Long = edits?.minima?.get(node) ?: blockMinimumTree[node]
+
+    private fun minimumBlockEntry(firstBlock: Int, afterLastBlock: Int, edits: Edits?): Long {
         var left = firstBlock + blockTreeBase
         var right = afterLastBlock - 1 + blockTreeBase
         var minimum = NO_INDENT_ENTRY
         while (left <= right) {
-            if (left and 1 == 1) minimum = minOf(minimum, blockMinimumTree[left++])
-            if (right and 1 == 0) minimum = minOf(minimum, blockMinimumTree[right--])
+            if (left and 1 == 1) minimum = minOf(minimum, blockMinimum(left++, edits))
+            if (right and 1 == 0) minimum = minOf(minimum, blockMinimum(right--, edits))
             left /= 2
             right /= 2
         }
@@ -192,9 +211,6 @@ internal class GuidePositionIndex private constructor(
         private fun entryColumn(entry: Long): Int = (entry ushr Int.SIZE_BITS).toInt()
 
         private fun entryLine(entry: Long): Int = entry.toInt()
-
-        private fun lineAfterOpenOrClose(openLine: Int, closeLine: Int): Int =
-            if (openLine < closeLine) openLine + 1 else closeLine
 
         private const val LINES_PER_BLOCK = GuideIndexShape.LINES_PER_BLOCK
         private const val CANCELLATION_LINE_MASK = 0xFF

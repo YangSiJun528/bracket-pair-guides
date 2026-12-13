@@ -4,6 +4,7 @@ import com.sijunyang.bracketpairguides.model.BracketGuide
 import com.sijunyang.bracketpairguides.model.BracketPair
 import com.sijunyang.bracketpairguides.model.OffsetRange
 import com.sijunyang.bracketpairguides.model.result.BracketView
+import com.sijunyang.bracketpairguides.model.result.GuideEdits
 import com.sijunyang.bracketpairguides.model.result.TokenWindow
 
 /** Editor-specific query view over immutable shared indexes. */
@@ -26,6 +27,8 @@ internal class IndexedBracketView(private val indexes: BracketIndexes) : Bracket
 
     /** Returns an indexed guide, or null when that index was intentionally omitted. */
     override fun guideFor(pair: BracketPair): BracketGuide? = indexes.guidePositions?.guideForOrNull(pair)
+
+    override fun guideEdits(pair: BracketPair): GuideEdits? = indexes.guidePositions?.editsFor(pair)
 
     /** Returns a capped, allocation-light token window near the supplied offset range. */
     override fun visibleTokens(range: OffsetRange, focus: Int, maximum: Int): TokenWindow {
