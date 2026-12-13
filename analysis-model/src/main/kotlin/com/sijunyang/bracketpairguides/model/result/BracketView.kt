@@ -12,6 +12,14 @@ interface BracketView {
     fun activePairAt(offset: Int): BracketPair?
     fun guideFor(pair: BracketPair): BracketGuide?
     fun visibleTokens(range: OffsetRange, focus: Int, maximum: Int): TokenWindow
+
+    /** Start a private sequence of indentation edits without changing this snapshot. */
+    fun guideEdits(pair: BracketPair): GuideEdits? = null
+}
+
+/** One editor's tracked pair. Supply every changed line in order, with null for a blank line. */
+fun interface GuideEdits {
+    fun update(pair: BracketPair, line: Int, column: Int?): BracketGuide?
 }
 
 /** Bounded indexed metadata; no mutable backing storage is exposed. */

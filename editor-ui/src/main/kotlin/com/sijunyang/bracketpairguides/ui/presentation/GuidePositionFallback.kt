@@ -3,19 +3,42 @@ package com.sijunyang.bracketpairguides.ui.presentation
 import com.intellij.openapi.editor.Editor
 import com.sijunyang.bracketpairguides.model.BracketGuide
 import com.sijunyang.bracketpairguides.model.BracketPair
+import com.sijunyang.bracketpairguides.model.result.GuideEdits
 
-/** Geometry-only reuse; missing indentation is repaired independently in the background. */
+/** Update only the tracked pair's geometry. Unresolved positions need background repair. */
 internal object GuidePositionFallback {
     fun guideAfterChange(
         editor: Editor,
         pair: BracketPair,
         previousPair: BracketPair,
-        previous: BracketGuide?,
+        previous: BracketGuide,
         currentAnchorLine: Int?,
         change: DocumentChange,
-    ): BracketGuide? = sameLine(editor, pair) ?: previous
-        ?.takeIf { change.isOutside(previousPair) || preservesMinimum(editor, change, it.guideColumn) }
+    ): BracketGuide? = previous
+        .takeIf { change.isOutside(previousPair) || preservesMinimum(editor, change, it.guideColumn) }
         ?.withPair(editor, pair, currentAnchorLine)
+
+    /** Even a line to the right of today's minimum can become the next anchor. */
+    fun updateIndentation(
+        editor: Editor,
+        pair: BracketPair,
+        change: DocumentChange,
+        edits: GuideEdits,
+    ): BracketGuide? {
+        val document = editor.document
+        val line = document.getLineNumber(change.offset)
+        if (line <= pair.openLine || line > pair.closeLine) return null
+        val start = document.getLineStartOffset(line)
+        val end = document.getLineEndOffset(line)
+        val text = document.charsSequence
+        var offset = start
+        while (offset < end && (text[offset] == ' ' || text[offset] == '\t')) {
+            if (offset - start == MAX_MAPPING_PREFIX_CHARACTERS) return null
+            offset++
+        }
+        val column = if (offset == end) null else editor.offsetToLogicalPosition(offset).column
+        return edits.update(pair, line, column)
+    }
 
     fun guideFor(editor: Editor, pair: BracketPair, previous: BracketGuide?, currentAnchorLine: Int?): BracketGuide? =
         sameLine(editor, pair) ?: previous

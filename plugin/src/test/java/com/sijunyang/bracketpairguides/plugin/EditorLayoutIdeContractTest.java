@@ -2,7 +2,10 @@ package com.sijunyang.bracketpairguides.plugin;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.editor.Editor;
+import com.intellij.openapi.editor.event.DocumentEvent;
+import com.intellij.openapi.editor.event.DocumentListener;
 import com.intellij.openapi.editor.markup.RangeHighlighter;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.PlatformTestUtil;
@@ -14,6 +17,7 @@ import com.sijunyang.bracketpairguides.ui.policy.EditorActivity;
 import com.sijunyang.bracketpairguides.ui.policy.EditorCapabilities;
 import com.sijunyang.bracketpairguides.ui.preferences.BracketGuidePreferences;
 import com.sijunyang.bracketpairguides.ui.presentation.BracketGuideDrawing;
+import com.sijunyang.bracketpairguides.ui.presentation.DocumentChange;
 import java.util.Arrays;
 import java.util.List;
 import kotlinx.coroutines.CoroutineScopeKt;
@@ -31,6 +35,55 @@ public class EditorLayoutIdeContractTest extends BasePlatformTestCase {
 
     public void testTabSizeChangeKeepsTokenMarkupWhileGuidePositionsAreRecalculated() {
         checkTabSizeChange(EditorCapabilities.Companion.getMAIN(), false);
+    }
+
+    public void testLargeBlockTracksRepeatedEditsBeforeBackgroundPublication() {
+        myFixture.configureByText(
+                "Large.java",
+                "class Large {\n    void run() {\n"
+                        + "            // body\n".repeat(10_000)
+                        + "        <caret>}\n}");
+        Editor editor = myFixture.getEditor();
+        var document = editor.getDocument();
+        var factory =
+                new RuntimeGuideWorkFactory(
+                        CoroutineScopeKt.CoroutineScope(Dispatchers.getDefault()));
+        try (var guide =
+                new EditorGuide(
+                        editor,
+                        new BracketGuidePreferences(),
+                        EditorCapabilities.Companion.getMAIN(),
+                        EditorActivity.Companion.getACTIVE(),
+                        new NativeGuideAdvisory(),
+                        factory)) {
+            guide.start();
+            PlatformTestUtil.waitWithEventsDispatching(
+                    "Initial indexed guide", () -> guideColumns(editor).equals(List.of(8)), 15);
+            document.addDocumentListener(
+                    new DocumentListener() {
+                        @Override
+                        public void documentChanged(DocumentEvent event) {
+                            guide.documentChanged(DocumentChange.Companion.from(event));
+                        }
+                    },
+                    factory);
+            WriteCommandAction.runWriteCommandAction(
+                    getProject(),
+                    () -> {
+                        int close = document.getLineStartOffset(document.getLineCount() - 2);
+                        document.insertString(close, "        ");
+                        assertThat(guideColumns(editor)).containsExactly(12);
+                        int middle = document.getLineStartOffset(5000);
+                        document.deleteString(middle, middle + 8);
+                        assertThat(guideColumns(editor)).containsExactly(4);
+                        document.insertString(middle, "        ");
+                        assertThat(guideColumns(editor)).containsExactly(12);
+                        document.deleteString(close, close + 8);
+                        assertThat(guideColumns(editor)).containsExactly(8);
+                    });
+        } finally {
+            Disposer.dispose(factory);
+        }
     }
 
     private void checkTabSizeChange(EditorCapabilities capabilities, boolean viewportFirst) {

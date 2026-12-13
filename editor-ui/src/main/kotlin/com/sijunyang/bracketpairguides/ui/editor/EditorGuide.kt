@@ -107,13 +107,14 @@ internal class EditorGuide(
         assertEdt()
         if (frames.isClosed) return
         guideRevision++
+        val previousView = analysis?.takeIf { it.guidePositionsCurrent }?.view
         analysis = null
         exactRepair = true
         try {
             render { frame ->
                 synchronizeLayout(frame)
                 tokens.documentChanged(frame)
-                active.refreshAfterDocumentChange(change, caretOffset(), display, frame)
+                active.refreshAfterDocumentChange(change, previousView, caretOffset(), display, frame)
             }
         } finally {
             var next = checkpoint.copy(guideRevision = guideRevision, repair = null, change = GuideChange.CONTENT)

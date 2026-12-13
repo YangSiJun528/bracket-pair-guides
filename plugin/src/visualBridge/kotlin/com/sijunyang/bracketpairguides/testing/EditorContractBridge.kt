@@ -35,6 +35,7 @@ import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.wm.IdeFocusManager
 import java.awt.KeyboardFocusManager
+import java.awt.image.BufferedImage
 import javax.swing.SwingUtilities
 import com.intellij.openapi.wm.WindowManager
 import com.sijunyang.bracketpairguides.plugin.GuidePlugin
@@ -563,11 +564,28 @@ object EditorContractBridge {
         val original = editor.markupModel.allHighlighters.single {
             it.customRenderer?.javaClass?.name?.startsWith("com.sijunyang.bracketpairguides.") == true
         }
-        val renderer = original.customRenderer
+        val renderer = checkNotNull(original.customRenderer)
+        // Sample only this renderer across the middle of the body line, away from both endpoints.
+        fun paintsAt(column: Int): Boolean {
+            val point = editor.logicalPositionToXY(LogicalPosition(3, column))
+            val strip = BufferedImage(3, 1, BufferedImage.TYPE_INT_ARGB)
+            val graphics = strip.createGraphics()
+            try {
+                graphics.translate(1 - point.x, -point.y - editor.lineHeight / 2)
+                renderer.paint(editor, original, graphics)
+            } finally {
+                graphics.dispose()
+            }
+            return (0 until strip.width).any { strip.getRGB(it, 0) != 0 }
+        }
+        check(paintsAt(8) && !paintsAt(10)) { "Expected the warmed guide at column 8" }
         WriteCommandAction.runWriteCommandAction(editor.project) {
             editor.document.insertString(editor.document.getLineStartOffset(4), "  ")
             check(original.isValid && original.customRenderer === renderer) {
-                "Tracked guide was removed while its edited position was pending"
+                "Closing indentation replaced the tracked guide"
+            }
+            check(paintsAt(10) && !paintsAt(8)) {
+                "Closing indentation must move the guide to column 10 before the write command returns"
             }
         }
         editor.document.modificationStamp

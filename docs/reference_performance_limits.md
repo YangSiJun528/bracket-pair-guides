@@ -24,6 +24,7 @@ changes.
 | Pending openers | 50,000 | `Unavailable(PENDING_OPEN_CAPACITY)` before the next stack node is allocated | `BracketRecognitionLimits.MAXIMUM_PENDING_OPENS` |
 | Retained exact guide payload | 4 MiB | `Available(limit = GUIDE_CAPACITY)` with exact token and active-pair facets but no guide | `GuideIndexShape` |
 | Exact guide span under that payload | 1,032,192 lines | Same guide-only limitation | `GuideIndexShape` |
+| Immediate space/tab edit | 256 combined event characters and a 4,096-character indentation prefix on the changed line | Reuse proven geometry or defer to background repair | `GuidePositionFallback` |
 | Background post-edit guide repair | 256 lines and 32,768 consumed prefix characters, including the first non-whitespace character of each nonblank line | Keep existing provisional geometry on exact repair refusal; no geometry is synthesized | `BracketCalculator.repair` |
 | Token capture chunk | 512 visited lexer tokens | Resume at the next exact token boundary in another read action | `BracketTokenCapture` |
 | Captured-token storage seed | Initially 32 entries; then adapt to the previous successful chunk's captured-token density, within the 512-token visit bound | Grow admitted storage when the seed is insufficient; this is not a recognition limit | `BracketTokenCapture` |
@@ -87,7 +88,8 @@ inside a third-party matcher.
 | Caret movement with a current `BracketView` | `O(log P)` active-pair lookup; moving to another pair replaces at most one guide and two active-symbol ranges |
 | Caret movement without a current `BracketView` | Range-marker adjustment and interval containment only; no token iteration or matcher callback on the EDT |
 | Ordinary viewport or displayed Sticky Lines change | Query bounded token ranges from the current `BracketView`, deduplicate overlaps, and reuse matching highlighters; no recognition or matcher callback |
-| Document insertion, replacement, or deletion | Adjust tracked endpoints, remove bounded Sticky-only token decorations, retain current or provisional tracked geometry and request immediate background repair when needed; inspect at most 256 event-fragment characters and admit SDK logical-coordinate lookup within a 4,096-character physical line prefix; no document-prefix scan, token-index iteration, or matcher callback in plugin UI code |
+| Indexed space/tab edit | Read one line prefix, update its 256-entry block and ancestor minima, then query the active pair. No scan of the remaining document text. |
+| Document insertion, replacement, or deletion | Adjust tracked endpoints and remove bounded Sticky-only token decorations. Reuse known geometry or request background repair when incremental positioning is unavailable. No token iteration or matcher callbacks. |
 | Enable a guide while exact guide coverage is pending | Geometry-only reuse or immediate bounded provisional repair for the already tracked pair; indentation scanning runs in the background |
 | Theme or palette change | Refresh explicit palette attributes and theme-dependent background blending; no pair recognition |
 | Hide editor | Clear owned markup and cancel work/publication; retain at most one session-local soft-reference suspended result |
@@ -110,7 +112,7 @@ positions before the opener and after the closer.
 - The active-pair index stores at most `2P` event boundaries.
 - Guide drawing retains at most one vector outline per editor, bounded to the
   visible area; partial repaint clips do not shrink it. Layout invalidation or
-  removing the owned renderer releases it. No bitmap or indentation cache is added.
+  removing the owned renderer releases it. The renderer stores no bitmap or indentation data.
 - Token presentation retains only the bounded ordinary viewport window and the
   bounded source lines currently displayed by Sticky Lines. Both share the
   2,048-highlighter cap.
@@ -124,14 +126,16 @@ positions before the opener and after the closer.
 - The guide indentation value saturates at `Int.MAX_VALUE - 1`; `Int.MAX_VALUE`
   remains the blank-line sentinel.
 
-After an edit, stale proportional pair and index structures are released.
-Surviving tracked pairs retain provisional geometry until current repair or
-analysis supplies the edited position. A bounded space/tab-only change strictly
-after the guide column may prove the existing minimum and anchor unchanged;
-otherwise the visible renderer remains provisional and repair interest stays
-active. The event-fragment and coordinate-prefix bounds remain optimization
-admission limits, not increased analysis budgets. SDK coordinate lookup cost is
-not guaranteed constant. A separate immediate repair job computes current indentation for the surviving tracked pair;
+After an edit, presentation releases the old pair and token indexes. For
+consecutive indexed space/tab edits it shares the immutable indentation
+index and owns a sparse set of changes. Each touched block copies at most
+256 integers once. Only those blocks and their ancestor minima need private
+storage. The 4 MiB budget applies to the original primitive arrays. The
+editor's changes add temporary storage proportional to the distinct modified
+blocks and tree nodes. A new result, lost tracked pair, layout invalidation
+or unsupported edit releases that state. SDK coordinate lookup cost varies.
+Unresolved positions keep the last drawing and request background repair.
+That job computes current indentation for the surviving tracked pair, and
 replacement full analysis may later discover a different pair. When every pair-dependent feature is disabled or the editor is hidden,
 `EditorAnalysisSession` revokes work and releases its active accepted result;
 `EditorGuide` releases its displayed `BracketView`. Hidden sessions retain no

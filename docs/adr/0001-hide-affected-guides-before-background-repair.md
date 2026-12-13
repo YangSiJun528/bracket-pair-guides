@@ -40,3 +40,11 @@ until current geometry is ready. Presentation now retains one visible vector
 outline, replays it during repair, and discards it on viewport or layout changes.
 Tracking and repair authority remain independent of those provisional pixels.
 This changes the intermediate shape, not the background calculation latency.
+
+On 2026-12-13, repeated indentation of a closing brace showed that freezing
+the drawing could leave it one paint behind the brace. Limiting synchronous
+scans by pair length left the same lag in large blocks. The
+[presentation policy](../explanation_editor_presentation_policy.md) now uses
+the existing guide index and updates only the edited line and its block minima.
+Pair length no longer controls admission. Unresolved edits keep the frozen
+drawing and background repair.

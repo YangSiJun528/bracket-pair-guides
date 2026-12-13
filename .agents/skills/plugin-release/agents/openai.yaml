@@ -1,0 +1,4 @@
+interface:
+  display_name: "Bracket Pair Guides Release"
+  short_description: "Prepare and verify a JetBrains plugin release"
+  default_prompt: "Use $plugin-release to prepare a local beta tag, verify the plugin ZIP, and summarize the results."

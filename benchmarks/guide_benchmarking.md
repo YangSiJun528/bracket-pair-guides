@@ -18,6 +18,14 @@ keeps one calculator. Query setup and result construction stay outside query
 measurement. `runBlocking` bridge overhead is included in suspend use cases and
 must be equal in baseline/candidate adapters.
 
+JMH timing excludes IntelliJ document events, worker scheduling, UI publication
+and repaint. On both SDKs, `ciCheck` checks guide pixels during the document
+callback in `EditorGuideIdeContractTest`. `EditorLayoutIdeContractTest` runs the
+full stack and checks each intermediate column while editing the middle and
+closing lines of a 10,000-line body in one write command. Driver also checks
+the painted column before comparing the settled screenshot. These checks
+detect stale geometry without a machine-dependent timing threshold.
+
 Full defaults are two forks, six 1-second warmup iterations, three 1-second
 measurement iterations, one thread, 2GiB fixed heap and the GC profiler. Preserve
 ns/op and `gc.alloc.rate.norm` B/op secondary metrics. `-PbenchmarkSmoke=true`

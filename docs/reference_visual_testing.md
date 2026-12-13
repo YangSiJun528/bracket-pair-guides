@@ -17,7 +17,7 @@ independently reviewed image and exact pixel comparison.
 | `native-highlight-suppressed` | Native brace gate is suppressed, with regular indent guides retained. |
 | `default-palette` | All components use the default level palette, width 3 and background opacity 45%. |
 | `custom-palette` | The same components, width and opacity use independent custom token, guide, border and background colors. |
-| `edited-geometry` | Closing indentation changes from column 8 to 10; the repaired active guide follows column 10. |
+| `edited-geometry` | Closing indentation moves the active guide from column 8 to 10 inside the write command. |
 
 The same session observes actual Swing focus loss/restoration and component
 visibility loss/restoration. Focus loss removes active guide markup while
@@ -40,8 +40,9 @@ unchanged frames alone do not establish native readiness.
 This does not prove a particular stale background task
 entered or completed. Runtime authority unit tests cover stale proof rejection.
 The Driver edit transport also asserts that the same tracked highlighter and
-renderer remain valid inside the write command immediately after the closing
-indentation edit returns. UI-owned IDE contracts separately check that repair
+renderer remain valid inside the write command. It samples the isolated renderer
+at columns 8 and 10 on the body line before and immediately after the edit.
+UI-owned IDE contracts separately check that repair
 interest survives provisional retention, and reject stale repair publication.
 A later settled screenshot alone cannot prove intermediate painted continuity.
 
@@ -66,9 +67,8 @@ correspondence, and change the actual indentation; the second action restores th
 original document exactly. `indentation-cycle-synchronous.txt` records the actual
 DocumentEvent fragments and start columns. After ordinary native/daemon readiness,
 the original `all-components` image must match exactly. The existing closing-line
-edit must retain provisional geometry synchronously and match `edited-geometry`
-after repair. These add interaction coverage without another baseline image and
-do not promise retention when the guide position itself must change.
+edit must paint the new column immediately and match `edited-geometry` after
+the editor settles.
 
 The registered Settings dialog is opened through the public SDK. Driver clicks
 the real integration checkbox and Apply control. The draft toggle must leave
