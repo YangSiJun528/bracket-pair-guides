@@ -200,15 +200,9 @@ Start a sandboxed IntelliJ IDEA with the plugin installed:
 Use the sandbox for behavior that tests cannot establish reliably, including
 painting, theme changes, scrolling, split editors, and large-file interaction.
 
-For native highlighting and warning checks with IntelliJ's native settings
-enabled, open the visual-test fixture for manual QA:
-
-```shell
-./gradlew :plugin:runManualQa
-```
-
-See [the manual QA guide](docs/guide_manual_qa.md) for its starting state and
-minimum checklist.
+Use the same sandbox for [manual QA](docs/guide_manual_qa.md).
+For a release, follow the [plugin release skill](.agents/skills/plugin-release/SKILL.md)
+to stage and verify the Marketplace ZIP from a local beta tag.
 
 ## Review implementation visibility
 
@@ -283,5 +277,5 @@ without `skip-ci`, except for documentation-only changes. Official GitHub
 Stacks run it on the top pull request. Review its CI result before merging.
 Before a release, run the visual suite against the exact release candidate.
 Follow the
-[visual testing guide](docs/guide_visual_testing.md#choose-when-and-what-to-validate) for
+[visual testing guide](docs/guide_visual_testing.md#compare-against-reviewed-baselines) for
 execution and result recording.

@@ -12,13 +12,15 @@ Calculation answers which bracket pairs and guide geometry exist. Presentation d
 
 ## One presentation owner
 
-`ui.editor.EditorGuide` owns visible token windows, tracked pair markers, guide geometry, presentation revisions, and markup for one editor. It retains a read-only `BracketView` for rendering, while runtime owns source identity and accepted-result authority. UI owns no calculation job or coroutine scope.
+`ui.editor.EditorGuide` owns visible token windows, tracked pair markers, guide geometry, presentation revisions, and markup for one editor. It tracks the result applied to the editor and uses its read-only `BracketView` when available. Runtime owns source identity and accepted-result authority. UI owns no calculation job or coroutine scope.
 
 `GuideDemand` is the UI-owned desired-state contract. `EditorGuide` submits one complete demand when content, configuration, or presentation changes. It does not sequence full-analysis cancellation and repair scheduling. `GuideWork` hides that ordering; `GuideView` receives result and repair updates on EDT.
 
 Losing focus removes active guides and endpoint emphasis while token colors and a current view remain available in the visible editor. Regaining activity can reuse the current result. Hiding removes markup and revokes background work and publication authority; UI releases its view and runtime releases the accepted result. Returning to a visible editor requests fresh background analysis, so guides appear when current results arrive.
 
-On becoming visible, runtime validates the suspended result against current document, highlighter, file type, tab size, requested coverage, language selection, semantic environment and file-size eligibility. Only runtime can approve synchronous EDT reapplication with the new demand revision. UI does not retain or independently trust a hidden `BracketView`. Content or disabled-language changes, no pair-dependent coverage, and close discard the suspended entry. Ordinary writes to another document do not alone invalidate a result. Reentrant SDK rendering still requires post-callback validation before acceptance. A late result must satisfy current demand and presentation ownership before it can display anything.
+A tab-size change preserves token colors and active-pair queries. If guide positions are requested, the editor hides the old guide and stops reading its indexed positions until runtime supplies a current result. If guides are disabled, the editor checks the layout again when they are enabled.
+
+`GuideView.isApplied` reports whether the exact result instance has committed and still serves the current demand. This includes an applied refusal, which has no `BracketView`. A candidate used during reentrant rendering cannot satisfy this check until its frame commits.
 
 ## Rendering can reenter
 
@@ -30,9 +32,13 @@ This design localizes ownership rules; it does not make synchronous listener beh
 
 ## Edits and immediate repair
 
-A document callback updates tracked endpoints synchronously before submitting one content demand. A surviving tracked pair can retain its current renderer while background work calculates the edited guide position. This applies to document changes regardless of whether they came from spaces, tabs, replacement, or a multiline paste. No input-specific cache or indentation scan is added to presentation.
+A document callback updates tracked endpoints synchronously before submitting one content demand. When a tracked multiline pair has an exact indentation index, an edit containing only spaces or tabs can move the guide during that callback, regardless of the pair's span.
 
-`GuidePositionFallback` still proves unchanged geometry for same-line pairs, edits outside a tracked pair, and admitted horizontal-whitespace changes strictly to the right of the existing guide column. The existing 256-character event-fragment and 4,096-character coordinate-prefix admission limits remain. If the proof fails, presentation replays the last complete visible guide drawing while tracked endpoints and repair interest continue to update. It does not connect an old guide column to newly moved endpoints. A current repair or authoritative guide replaces the frozen drawing in one paint; until then the whole line can remain at its former position.
+The UI reads the edited line's indentation in SDK columns and sends it to an editor-local `GuideEdits` instance. Blank lines have no column. The first edit starts from the last accepted immutable index. Further edits update the same private copy of each touched block, including lines deeper than the current guide that could later become the minimum. Core updates the minimum tree and selects the earliest nonblank line with minimum indentation through the closing line. Full analysis still runs for the new revision.
+
+The UI discards this edit state on a new result, layout invalidation, lost pair or unsupported edit. It admits up to 256 combined event-fragment characters and a 4,096-character indentation prefix. Without a usable index, edits outside a tracked pair and admitted whitespace edits strictly to the right of the guide column can still preserve known geometry.
+
+If the position remains unresolved, presentation replays the last complete visible guide drawing while tracked endpoints and repair interest continue to update. A current repair or authoritative guide replaces the frozen drawing in one paint.
 
 The renderer retains one vector outline for the visible area, generated independently of a partial repaint clip. It stores no screen bitmap and performs no extra indentation analysis. Without a prior valid drawing it waits for current geometry. Scrolling, viewport resizing, font/scale or soft-wrap setting changes, folding and inlay changes discard that drawing; normal rendering resumes when current geometry arrives. The snapshot is cleared with its owning markup.
 

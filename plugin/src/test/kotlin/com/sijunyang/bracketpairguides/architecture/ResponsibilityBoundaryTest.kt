@@ -103,6 +103,8 @@ class ResponsibilityBoundaryTest {
         private val production =
             ClassFileImporter()
                 .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                // The IntelliJ Gradle plugin also adds instrumented test classes outside Gradle's test output.
+                .withImportOption { !it.contains("/instrumented/instrumentTestCode/") }
                 .importPackages("com.sijunyang.bracketpairguides")
     }
 }

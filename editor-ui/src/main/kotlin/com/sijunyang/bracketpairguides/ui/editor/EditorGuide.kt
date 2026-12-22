@@ -47,10 +47,15 @@ internal class EditorGuide(
     private val advisory: NativeGuideAdvisory,
     factory: GuideWorkFactory,
 ) : GuideView, AutoCloseable {
+    private class PresentedAnalysis(val result: AnalysisResult, var guidePositionsCurrent: Boolean) {
+        val view: BracketView? = (result as? AnalysisResult.Available)?.view
+        var committed = false
+    }
+
     private val frames = RenderFrames()
     private var revision = 0L
     private var guideRevision = 0L
-    private var view: BracketView? = null
+    private var analysis: PresentedAnalysis? = null
     private var repairAllowed = true
     private var exactRepair = false
     private var highlighter = editor.highlighter
@@ -102,13 +107,14 @@ internal class EditorGuide(
         assertEdt()
         if (frames.isClosed) return
         guideRevision++
-        view = null
+        val previousView = analysis?.takeIf { it.guidePositionsCurrent }?.view
+        analysis = null
         exactRepair = true
         try {
             render { frame ->
                 synchronizeLayout(frame)
                 tokens.documentChanged(frame)
-                active.refreshAfterDocumentChange(change, caretOffset(), display, frame)
+                active.refreshAfterDocumentChange(change, previousView, caretOffset(), display, frame)
             }
         } finally {
             var next = checkpoint.copy(guideRevision = guideRevision, repair = null, change = GuideChange.CONTENT)
@@ -123,7 +129,7 @@ internal class EditorGuide(
         if (frames.isClosed) return
         render { frame ->
             if (synchronizeLayout(frame)) { reconcile(GuideChange.CONTENT); return@render }
-            val current = view ?: return@render
+            val current = analysis?.view ?: return@render
             if (tokens.replaceIfOutsideWindow(current, editor.calculateVisibleRange(), stickyRanges(), display, frame)) repaint()
         }
     }
@@ -139,7 +145,7 @@ internal class EditorGuide(
         revision++
         try {
             render { frame ->
-                if (previous.disabledLanguageIds != next.disabledLanguageIds) { view = null; clearMarkup(frame) }
+                if (previous.disabledLanguageIds != next.disabledLanguageIds) { analysis = null; clearMarkup(frame) }
                 synchronizeLayout(frame)
                 renderCurrent(frame)
                 if (refreshColors) tokens.updateAttributes(display, frame)
@@ -155,22 +161,32 @@ internal class EditorGuide(
         updateOptions(options, false)
     }
 
+    override fun isApplied(result: AnalysisResult): Boolean {
+        val current = analysis ?: return false
+        return current.committed && current.result === result &&
+            (!plan.analysis.guidePosition || current.guidePositionsCurrent)
+    }
+
     override fun applyAnalysis(update: AnalysisUpdate): ViewApplication {
         assertEdt()
         if (frames.isClosed || !activity.visible || !plan.analysis.pairs || update.demandRevision != revision)
             return ViewApplication.OBSOLETE
         val frame = frames.begin()
         try {
+            // A daemon refresh can deliver the new layout before the first editor event.
+            synchronizeLayout(frame)
+            frame.check()
+            // Reentrant rendering may read the candidate before its frame commits.
+            val candidate = PresentedAnalysis(update.result, plan.analysis.guidePosition)
+            analysis = candidate
             when (val result = update.result) {
                 is AnalysisResult.Available -> {
-                    view = result.view
                     repairAllowed = result.limit != AnalysisLimit.GUIDE_CAPACITY
                     exactRepair = false
                     matcherAvailability = result.matcherAvailability
                     renderCurrent(frame)
                 }
                 is AnalysisResult.Unavailable -> {
-                    view = null
                     repairAllowed = false
                     matcherAvailability = result.matcherAvailability
                     clearMarkup(frame)
@@ -183,6 +199,7 @@ internal class EditorGuide(
             frame.check()
             repaint()
             frame.commit()
+            candidate.committed = true
             return ViewApplication.APPLIED
         } catch (_: ObsoleteRendering) {
             frame.rollback()
@@ -230,17 +247,17 @@ internal class EditorGuide(
     private fun failed(frame: Frame, failure: Throwable) {
         try { frame.rollback() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
         if (frame.isCurrent) {
-            view = null
+            analysis = null
             try { clearMarkup(frame) } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
         }
     }
 
     private fun renderCurrent(frame: Frame) {
         frame.check()
-        if (!activity.visible || !plan.analysis.pairs) { view = null; clearMarkup(frame); return }
+        if (!activity.visible || !plan.analysis.pairs) { analysis = null; clearMarkup(frame); return }
         renderActive(frame)
         frame.check()
-        val current = view
+        val current = analysis?.view
         if (current != null && plan.analysis.tokens)
             tokens.replace(current, editor.calculateVisibleRange(), stickyRanges(), display, frame)
         else tokens.dispose(frame)
@@ -249,7 +266,8 @@ internal class EditorGuide(
     private fun renderActive(frame: Frame, allowUnchanged: Boolean = false) {
         frame.check()
         if (!display.enabled || !display.showsActivePair && !display.showsGuide) { active.clear(false, frame); return }
-        val current = view
+        val presented = analysis
+        val current = presented?.view
         if (current == null) active.refreshProvisional(caretOffset(), display, frame)
         else {
             val pair = current.activePairAt(caretOffset())
@@ -260,7 +278,7 @@ internal class EditorGuide(
                 repaint()
                 return
             }
-            val geometry = pair?.let(current::guideFor)
+            val geometry = if (display.showsGuide && presented.guidePositionsCurrent) pair?.let(current::guideFor) else null
             frame.check()
             active.replace(pair, geometry, true, display, frame)
         }
@@ -271,10 +289,17 @@ internal class EditorGuide(
     private fun synchronizeLayout(frame: Frame): Boolean {
         frame.check()
         val changedSource = highlighter !== editor.highlighter
-        if (changedSource) { highlighter = editor.highlighter; view = null; guideRevision++; clearMarkup(frame) }
+        if (changedSource) { highlighter = editor.highlighter; analysis = null; guideRevision++; clearMarkup(frame) }
         val currentTabSize = editor.settings.getTabSize(editor.project).coerceAtLeast(1)
-        val changedLayout = tabSize != currentTabSize
-        if (changedLayout) { tabSize = currentTabSize; view = null; guideRevision++; active.hideGuide(frame) }
+        // Keep token and active-pair queries across tab changes. Check the previous
+        // layout again when guide positions are enabled after a narrower demand.
+        val changedLayout = plan.analysis.guidePosition && tabSize != currentTabSize
+        if (changedLayout) {
+            tabSize = currentTabSize
+            analysis?.guidePositionsCurrent = false
+            guideRevision++
+            active.hideGuide(frame)
+        }
         return changedSource || changedLayout
     }
 
@@ -308,7 +333,7 @@ internal class EditorGuide(
         if (!frames.close()) return
         work.close()
         Disposer.dispose(drawingLifetime)
-        view = null
+        analysis = null
         if (!ApplicationManager.getApplication().isDisposed || ApplicationManager.getApplication().isDispatchThread) {
             assertEdt(); clearMarkup()
         }

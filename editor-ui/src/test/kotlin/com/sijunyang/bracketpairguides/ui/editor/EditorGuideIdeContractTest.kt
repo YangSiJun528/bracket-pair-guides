@@ -32,6 +32,7 @@ import com.sijunyang.bracketpairguides.model.BracketPair
 import com.sijunyang.bracketpairguides.model.OffsetRange
 import com.sijunyang.bracketpairguides.model.result.AnalysisResult
 import com.sijunyang.bracketpairguides.model.result.BracketView
+import com.sijunyang.bracketpairguides.model.result.GuideEdits
 import com.sijunyang.bracketpairguides.model.result.TokenWindow
 import com.sijunyang.bracketpairguides.ui.editor.highlighting.NativeGuideAdvisory
 import com.sijunyang.bracketpairguides.ui.policy.EditorActivity
@@ -50,6 +51,7 @@ import com.sijunyang.bracketpairguides.ui.work.GuideWork
 import com.sijunyang.bracketpairguides.ui.work.GuideWorkFactory
 import com.sijunyang.bracketpairguides.ui.work.RepairUpdate
 import com.sijunyang.bracketpairguides.ui.work.ViewApplication
+import org.assertj.core.api.Assertions.assertThat
 
 /** Real SDK markup lifetime, exercised through the UI-owned port without runtime/core. */
 class EditorGuideIdeContractTest : BasePlatformTestCase() {
@@ -131,12 +133,17 @@ class EditorGuideIdeContractTest : BasePlatformTestCase() {
         }
     }
 
-    private fun openIndentation(tabs: Boolean = false): Pair<BracketGuidePreferences, RangeHighlighter> {
+    private fun openIndentation(
+        tabs: Boolean = false,
+        useEventAdapter: Boolean = true,
+        bodySuffix: String = "",
+        indexed: Boolean = true,
+    ): Pair<BracketGuidePreferences, RangeHighlighter> {
         if (::guide.isInitialized) closeOwnedGuide()
         val body = if (tabs) "\t\t\t" else "            "
         val closing = if (tabs) "\t\t" else "        "
         val preferences = BracketGuidePreferences(colorBracketTokens = false, showActivePairBorder = true)
-        open(preferences, "class C {\n    void f() {\n${body}work();\n${closing}}\n}", useEventAdapter = true)
+        open(preferences, "class C {\n    void f() {\n${body}work();$bodySuffix\n${closing}}\n}", useEventAdapter = useEventAdapter)
         val editor = myFixture.editor
         editor.component.setSize(800, 600)
         editor.component.doLayout()
@@ -161,21 +168,29 @@ class EditorGuideIdeContractTest : BasePlatformTestCase() {
             editor.settings.setUseTabCharacter(oldEditorUseTabs)
         }
         indent.INDENT_SIZE = 4; indent.TAB_SIZE = 4; indent.USE_TAB_CHARACTER = tabs
-        val text = editor.document.text
-        val opening = text.indexOf('{', text.indexOf("f()"))
-        val closingOffset = text.indexOf('}', opening)
-        val pair = BracketPair(opening, 1, closingOffset, 1, 1, 1, 3)
-        editor.caretModel.moveToOffset(text.indexOf("work"))
+        val initial = currentIndentationGuide()
+        editor.caretModel.moveToOffset(editor.document.text.indexOf("work"))
+        // The fixture has two nonblank candidate lines. Core tests exercise the actual index.
+        val columns = sortedMapOf(2 to 12, initial.pair.closeLine to 8)
+        val edits = GuideEdits { adjusted, line, column ->
+            if (column == null) columns.remove(line) else columns[line] = column
+            val first = columns.minBy { it.value }
+            BracketGuide(adjusted, first.value, first.key)
+        }
         assertEquals(ViewApplication.APPLIED, guide.applyAnalysis(AnalysisUpdate(demands.last().revision,
-            available(pair, BracketGuide(pair, 8, 3)))))
+            available(initial.pair, initial, if (indexed) edits else null))))
         return preferences to editor.markupModel.allHighlighters.single { it.customRenderer is BracketGuideDrawing }
     }
+
+    private fun openWithoutIndex(tabs: Boolean = false) =
+        openIndentation(tabs = tabs, indexed = false)
 
     private fun currentIndentationGuide(): BracketGuide {
         val text = myFixture.editor.document.text
         val opening = text.indexOf('{', text.indexOf("f()"))
         val closing = text.indexOf('}', opening)
-        return BracketGuide(BracketPair(opening, 1, closing, 1, 1, 1, 3), 8, 3)
+        val closeLine = myFixture.editor.document.getLineNumber(closing)
+        return BracketGuide(BracketPair(opening, 1, closing, 1, 1, 1, closeLine), 8, closeLine)
     }
 
     private fun assertIndentationHidden() {
@@ -190,8 +205,43 @@ class EditorGuideIdeContractTest : BasePlatformTestCase() {
         assertTrue(demands.last().repair!!.exact)
     }
 
+    fun testFirstCaretEventAfterDaemonRefreshKeepsTheNewTabPosition() {
+        openIndentation(tabs = true, useEventAdapter = false)
+        myFixture.editor.settings.setTabSize(8)
+        assertThat(myFixture.editor.settings.getTabSize(project)).isEqualTo(8)
+        val fresh = currentIndentationGuide().copy(guideColumn = 16)
+        val result = available(fresh.pair, fresh)
+        guide.applyAnalysis(AnalysisUpdate(demands.last().revision, result))
+
+        guide.caretMoved()
+        assertThat(guide.isApplied(result)).isTrue()
+        assertThat(demands.last().repair).isNull()
+        val renderers = myFixture.editor.markupModel.allHighlighters.mapNotNull { it.customRenderer as? BracketGuideDrawing }
+        assertThat(renderers.map { it.guide }).containsExactly(fresh)
+    }
+
+    fun testTabChangeWhileGuidesAreDisabledCannotRestoreOldPositions() {
+        val (preferences, _) = openIndentation(tabs = true)
+        val editor = myFixture.editor
+        val pair = currentIndentationGuide().pair
+        guide.updateOptions(preferences.copy(showActiveGuide = false), false)
+        editor.settings.setTabSize(8)
+        guide.visibleAreaChanged()
+        guide.updateOptions(preferences, false)
+        guide.caretMoved()
+        assertThat(editor.markupModel.allHighlighters.filter { it.customRenderer is BracketGuideDrawing }).isEmpty()
+        assertThat(demands.last().repair?.pair).isEqualTo(pair)
+
+        val fresh = BracketGuide(pair, 16, 3)
+        val result = available(pair, fresh)
+        guide.applyAnalysis(AnalysisUpdate(demands.last().revision, result))
+        assertThat(guide.isApplied(result)).isTrue()
+        val renderer = editor.markupModel.allHighlighters.mapNotNull { it.customRenderer as? BracketGuideDrawing }.single()
+        assertThat(renderer.guide).isEqualTo(fresh)
+    }
+
     fun testPendingGuideKeepsRendererUntilCurrentRepairAndRejectsOlderRepair() {
-        val (_, original) = openIndentation()
+        val (_, original) = openWithoutIndex()
         val renderer = original.customRenderer
         val editor = myFixture.editor
         editor.caretModel.moveToOffset(currentIndentationGuide().pair.closeOffset)
@@ -220,7 +270,7 @@ class EditorGuideIdeContractTest : BasePlatformTestCase() {
         val before = insight.HIGHLIGHT_BRACES
         insight.HIGHLIGHT_BRACES = true
         try {
-            val (preferences, original) = openIndentation()
+            val (preferences, original) = openWithoutIndex()
             val renderer = original.customRenderer as BracketGuideDrawing
             val originalPixels = assertCurrentPairPaint(original, renderer.guide, preferences)
             val observations = displayedGuides.size
@@ -241,7 +291,7 @@ class EditorGuideIdeContractTest : BasePlatformTestCase() {
 
     fun testPendingPaintKeepsWholeDrawingAcrossTabSpacesPasteAndRepeatedEdits() {
         for (kind in listOf("tab", "spaces", "paste")) {
-            val (preferences, mark) = openIndentation(tabs = kind == "tab")
+            val (preferences, mark) = openWithoutIndex(tabs = kind == "tab")
             val renderer = mark.customRenderer as BracketGuideDrawing
             val original = assertCurrentPairPaint(mark, renderer.guide, preferences)
             // A small dirty rectangle must not replace the snapshot with a partial guide.
@@ -275,7 +325,7 @@ class EditorGuideIdeContractTest : BasePlatformTestCase() {
     }
 
     fun testPendingDrawingSurvivesDifferentGraphicsOrigins() {
-        val (preferences, mark) = openIndentation()
+        val (preferences, mark) = openWithoutIndex()
         val renderer = mark.customRenderer as BracketGuideDrawing
         val original = assertCurrentPairPaint(mark, renderer.guide, preferences)
         // Screen and offscreen/partial paints can use different integer graphics origins.
@@ -287,7 +337,7 @@ class EditorGuideIdeContractTest : BasePlatformTestCase() {
     }
 
     fun testPendingWithoutPreviousPaintDoesNotInventMixedGeometry() {
-        val (_, mark) = openIndentation()
+        val (_, mark) = openWithoutIndex()
         myFixture.editor.caretModel.moveToOffset(currentIndentationGuide().pair.closeOffset)
         myFixture.performEditorAction("EditorTab")
         assertPendingGuide()
@@ -296,7 +346,7 @@ class EditorGuideIdeContractTest : BasePlatformTestCase() {
 
     fun testPendingDrawingIsDiscardedOnLayoutChangesAndRepairRestoresIt() {
         for (change in listOf("font", "wrap", "width", "scroll", "fold", "inlay")) {
-            val (preferences, mark) = openIndentation()
+            val (preferences, mark) = openWithoutIndex()
             val renderer = mark.customRenderer as BracketGuideDrawing
             val original = assertCurrentPairPaint(mark, renderer.guide, preferences)
             val editor = myFixture.editor as EditorEx
@@ -344,7 +394,7 @@ class EditorGuideIdeContractTest : BasePlatformTestCase() {
     }
 
     fun testRemovingTrackedBracketOrLeavingPairClearsPendingGuide() {
-        openIndentation()
+        openWithoutIndex()
         val editor = myFixture.editor
         editor.caretModel.moveToOffset(currentIndentationGuide().pair.closeOffset)
         myFixture.performEditorAction("EditorTab")
@@ -355,7 +405,7 @@ class EditorGuideIdeContractTest : BasePlatformTestCase() {
         }
         assertFalse(editor.markupModel.allHighlighters.any { it.customRenderer is BracketGuideDrawing })
         assertNull(demands.last().repair)
-        openIndentation()
+        openWithoutIndex()
         editor.caretModel.moveToOffset(currentIndentationGuide().pair.closeOffset)
         myFixture.performEditorAction("EditorTab")
         assertPendingGuide()
@@ -437,27 +487,80 @@ class EditorGuideIdeContractTest : BasePlatformTestCase() {
         assertEquals(5, callbacks)
     }
 
-    fun testClosingMinimumIndentationAndNewBodyMinimumRetainPendingGuide() {
-        openIndentation()
-        myFixture.editor.caretModel.moveToOffset(currentIndentationGuide().pair.closeOffset)
-        myFixture.performEditorAction("EditorTab")
-        assertPendingGuide()
-        openIndentation()
-        WriteCommandAction.runWriteCommandAction(project) {
-            val document = myFixture.editor.document
-            document.replaceString(document.getLineStartOffset(2), document.text.indexOf("work"), "    ")
+    fun testSmallBlockTracksClosingIndentInEveryDocumentCallback() {
+        for (tabs in listOf(false, true)) {
+            val (preferences, mark) = openIndentation(tabs = tabs)
+            val editor = myFixture.editor
+            editor.caretModel.moveToOffset(currentIndentationGuide().pair.closeOffset)
+            val columns = mutableListOf<Int>()
+            onContentDemand = {
+                val pair = currentIndentationGuide().pair
+                val closeColumn = editor.offsetToLogicalPosition(pair.closeOffset).column
+                columns += closeColumn
+                val expected = if (closeColumn >= 12) BracketGuide(pair, 12, 2) else BracketGuide(pair, closeColumn, 3)
+                assertCurrentPairPaint(mark, expected, preferences)
+                assertNull(demands.last().repair)
+            }
+            repeat(2) { myFixture.performEditorAction("EditorTab") }
+            repeat(3) { myFixture.performEditorAction("EditorUnindentSelection") }
+            myFixture.performEditorAction("EditorTab")
+            onContentDemand = null
+            assertEquals(listOf(12, 16, 12, 8, 4, 8), columns)
         }
-        assertPendingGuide()
     }
 
-    fun testSelectionOutdentAcrossBodyAndMinimumLineRetainsPendingGuide() {
-        openIndentation()
+    fun testSmallBlockPaintsNewBodyMinimumAfterWhitespaceReplacement() {
+        val (preferences, mark) = openIndentation()
+        WriteCommandAction.runWriteCommandAction(project) {
+            val document = myFixture.editor.document
+            document.replaceString(document.getLineStartOffset(2), document.text.indexOf("work"), " \t ")
+        }
+        assertCurrentPairPaint(mark, BracketGuide(currentIndentationGuide().pair, 5, 2), preferences)
+        assertNull(demands.last().repair)
+        WriteCommandAction.runWriteCommandAction(project) {
+            val tab = myFixture.editor.document.text.indexOf('\t')
+            myFixture.editor.document.replaceString(tab, tab + 1, " ")
+        }
+        assertCurrentPairPaint(mark, BracketGuide(currentIndentationGuide().pair, 3, 2), preferences)
+        assertNull(demands.last().repair)
+    }
+
+    fun testIndexedGuideFollowsClosingTabOnLongLinesAndLargeBlocks() {
+        for (suffix in listOf(" //" + "x".repeat(1024), "\n \t".repeat(10_000))) {
+            val (preferences, mark) = openIndentation(bodySuffix = suffix)
+            val editor = myFixture.editor
+            val pair = currentIndentationGuide().pair
+            editor.caretModel.moveToOffset(pair.closeOffset)
+            myFixture.performEditorAction("EditorTab")
+            assertCurrentPairPaint(mark, BracketGuide(currentIndentationGuide().pair, 12, 2), preferences)
+            assertNull(demands.last().repair)
+            myFixture.performEditorAction("EditorUnindentSelection")
+            assertCurrentPairPaint(mark, currentIndentationGuide(), preferences)
+            assertNull(demands.last().repair)
+        }
+    }
+
+    fun testSelectionOutdentAcrossBodyAndMinimumLine() {
+        val (preferences, mark) = openIndentation()
         val editor = myFixture.editor
         editor.selectionModel.setSelection(editor.document.getLineStartOffset(2), editor.document.getLineEndOffset(3))
         myFixture.performEditorAction("EditorUnindentSelection")
         assertTrue(editor.document.text.contains("        work"))
         assertTrue(editor.document.text.contains("\n    }"))
-        assertPendingGuide()
+        assertCurrentPairPaint(mark, BracketGuide(currentIndentationGuide().pair, 4, 3), preferences)
+        assertNull(demands.last().repair)
+    }
+
+    fun testEditsToTheRightOfTheGuideCanBecomeTheNextMinimum() {
+        val (preferences, mark) = openIndentation()
+        val editor = myFixture.editor
+        myFixture.performEditorAction("EditorTab")
+        editor.caretModel.moveToOffset(currentIndentationGuide().pair.closeOffset)
+        myFixture.performEditorAction("EditorTab")
+        assertCurrentPairPaint(mark, BracketGuide(currentIndentationGuide().pair, 12, 3), preferences)
+        myFixture.performEditorAction("EditorTab")
+        assertCurrentPairPaint(mark, BracketGuide(currentIndentationGuide().pair, 16, 2), preferences)
+        assertNull(demands.last().repair)
     }
 
     fun testNewlineLargeFragmentAndLongMappingPrefixRetainPendingGuide() {
@@ -899,10 +1002,11 @@ class EditorGuideIdeContractTest : BasePlatformTestCase() {
         watcher.ensureCollected()
         assertEmpty(myFixture.editor.markupModel.allHighlighters.toList())
     }
-    private fun available(pair: BracketPair, geometry: BracketGuide?): AnalysisResult.Available =
+    private fun available(pair: BracketPair, geometry: BracketGuide?, edits: GuideEdits? = null): AnalysisResult.Available =
         AnalysisResult.Available(object : BracketView {
             override fun activePairAt(offset: Int) = pair
             override fun guideFor(pair: BracketPair) = geometry
+            override fun guideEdits(pair: BracketPair) = edits
             override fun visibleTokens(range: OffsetRange, focus: Int, maximum: Int): TokenWindow = error("tokens disabled")
         }, demands.last().coverage, BraceMatcherAvailability.AVAILABLE)
 
@@ -1023,6 +1127,16 @@ class EditorGuideIdeContractTest : BasePlatformTestCase() {
         assertEquals(ViewApplication.OBSOLETE, guide.applyAnalysis(AnalysisUpdate(demands.last().revision, result)))
         assertEmpty(myFixture.editor.markupModel.allHighlighters.toList())
     }
+    fun testAppliedRefusalIsIdentifiedByInstanceUntilHidden() {
+        open()
+        val refusal = AnalysisResult.Unavailable(demands.last().coverage, AnalysisLimit.PAIR_CAPACITY)
+        guide.applyAnalysis(AnalysisUpdate(demands.last().revision, refusal))
+        assertThat(guide.isApplied(refusal)).isTrue()
+        assertThat(guide.isApplied(refusal.copy())).isFalse()
+        guide.updateSurface(EditorCapabilities.MAIN, EditorActivity.INACTIVE)
+        assertThat(guide.isApplied(refusal)).isFalse()
+    }
+
     fun testRenderingFailurePropagatesAndLeavesNoMarkup() {
         open()
         val expected = IllegalStateException("semantic query failed")
@@ -1042,6 +1156,7 @@ class EditorGuideIdeContractTest : BasePlatformTestCase() {
         } catch (actual: IllegalStateException) {
             assertSame(expected, actual)
         }
+        assertThat(guide.isApplied(result)).isFalse()
         assertEmpty(myFixture.editor.markupModel.allHighlighters.toList())
     }
 }

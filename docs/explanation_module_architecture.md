@@ -55,6 +55,7 @@ classDiagram
     }
     class GuideView {
         <<interface>>
+        isApplied(result) Boolean
         applyAnalysis(update) ViewApplication
         applyRepair(update) ViewApplication
         reportNativeConflict(evidence)
@@ -66,6 +67,7 @@ classDiagram
         <<interface>>
         activePairAt(offset)
         guideFor(pair)
+        guideEdits(pair)
         visibleTokens(range, focus, maximum)
     }
     RuntimeGuideWorkFactory ..|> GuideWorkFactory
@@ -90,7 +92,8 @@ classDiagram
 | Change | Start in | Keep out of callers |
 |---|---|---|
 | Pair recognition, recovery, depth, or index lookup | `core.internal`, exercised through `core.api.BracketCalculator` | Pairing sessions and concrete indexes |
-| Guide indentation or repair admission | `core.internal` | Prefix scan loops and repair budgets |
+| Indexed guide indentation, incremental minima or background repair admission | `core.internal` | Prefix scan loops and repair budgets |
+| [Tracked indentation edits](explanation_editor_presentation_policy.md#edits-and-immediate-repair) | `ui.presentation.GuidePositionFallback` | SDK column mapping for the changed line |
 | Language classification or matcher interaction | `runtime.capture` and `runtime.capture.matcher` | SDK tokens, iterators, and grammar objects in model/core |
 | Read-action scheduling, source checks, task cancellation, accepted-result authority | `runtime.capture`, `runtime.session` | Jobs and host stamps in UI |
 | Surface support, focus, visibility, settings, or notification episodes | `ui.policy`, `ui.editor`, `ui.settings` | Presentation decisions in core/runtime |

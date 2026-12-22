@@ -2,33 +2,32 @@ package com.sijunyang.bracketpairguides.visual
 
 import com.intellij.driver.client.Remote
 import com.intellij.driver.client.utility
-import com.intellij.driver.sdk.ui.components.checkBox
-import com.intellij.driver.sdk.ui.components.settingsDialog
-import com.intellij.driver.sdk.ui.ui
+import com.intellij.driver.sdk.ManualWaitForIndicators
 import com.intellij.driver.sdk.findFile
 import com.intellij.driver.sdk.openFile
 import com.intellij.driver.sdk.singleProject
-import com.intellij.driver.sdk.ui.components.codeEditor
-import com.intellij.driver.sdk.ui.components.ideFrame
+import com.intellij.driver.sdk.ui.components.common.codeEditor
+import com.intellij.driver.sdk.ui.components.common.ideFrame
+import com.intellij.driver.sdk.ui.components.elements.checkBox
+import com.intellij.driver.sdk.ui.components.settings.settingsDialog
 import com.intellij.driver.sdk.waitFor
 import com.intellij.driver.sdk.waitForCodeAnalysis
 import com.intellij.driver.sdk.waitForProjectOpen
 import com.intellij.driver.sdk.waitForIndicators
 import com.intellij.ide.starter.driver.engine.runIdeWithDriver
-import com.intellij.ide.starter.ide.IdeDistributionFactory
+import com.intellij.ide.starter.ide.DefaultIdeDistributionFactory
 import com.intellij.ide.starter.ide.IdeInstaller
-import com.intellij.ide.starter.ide.IdeProductProvider
 import com.intellij.ide.starter.ide.InstalledIde
 import com.intellij.ide.starter.models.IdeInfo
 import com.intellij.ide.starter.models.TestCase
 import com.intellij.ide.starter.plugins.PluginConfigurator
 import com.intellij.ide.starter.project.LocalProjectInfo
 import com.intellij.ide.starter.runner.Starter
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.awt.Rectangle
+import java.awt.Robot
 import java.awt.image.BufferedImage
 import java.nio.file.Files
 import java.nio.file.Path
@@ -41,9 +40,10 @@ import kotlin.time.Duration.Companion.seconds
 /** Eleven distinct visual contracts plus repair, each compared with independently reviewed pixels. */
 class EditorVisualContractTest {
     @Test
+    @OptIn(ManualWaitForIndicators::class)
     fun geometryRepairAndDisableMatchReviewedBaselines() {
         check(System.getProperty("os.name").lowercase().contains("linux"))
-        check(Runtime.version().feature() == 21)
+        check(Runtime.version().feature() == 25)
         check(System.getenv("VISUAL_TEST_ENVIRONMENT") == ENVIRONMENT)
         val candidateOnly = System.getProperty("visual.test.capture-candidates") == "true"
         check(!candidateOnly || System.getenv("CI") != "true")
@@ -56,9 +56,14 @@ class EditorVisualContractTest {
         val context = Starter.newContext(
             "editor-contract",
             TestCase(
-                IdeProductProvider.IC.copy(version = "2024.2.6", getInstaller = {
-                    PinnedInstaller()
-                }),
+                IdeInfo(
+                    productCode = "IU",
+                    platformPrefix = "idea",
+                    executableFileName = "idea",
+                    fullName = "IntelliJ IDEA",
+                    version = System.getProperty("visual.test.ide.version"),
+                    getInstaller = { PinnedInstaller() },
+                ),
                 LocalProjectInfo(project),
             ),
         ).apply {
@@ -73,6 +78,8 @@ class EditorVisualContractTest {
                 addSystemProperty("ide.show.tips.on.startup.default.value", false)
                 addSystemProperty("sun.java2d.uiScale", "1")
                 addSystemProperty("ide.ui.scale", "1")
+                // Cached caret frames rasterize nearby glyphs differently from a full editor paint.
+                addSystemProperty("editor.animation.cache.enabled", false)
                 addSystemProperty("awt.useSystemAAFontSettings", "on")
                 addSystemProperty("swing.aatext", true)
                 addSystemProperty("user.language", "en")
@@ -81,11 +88,13 @@ class EditorVisualContractTest {
             }
         }
         val captures = linkedMapOf<String, BufferedImage>()
-        val execution = context.runIdeWithDriver()
+        // Wait for startup tabs to settle before selecting the fixture in a fresh IDE profile.
+        val execution = context.runIdeWithDriver(pauseOnIndicators = 5.minutes)
         val outcome = execution.useDriverAndCloseIde {
             waitForProjectOpen(2.minutes)
             val currentProject = singleProject()
-            openFile("src/Contract.java", currentProject)
+            // Driver 263 otherwise waits for analysis twice, with a shorter timeout inside openFile.
+            openFile("src/Contract.java", currentProject, waitForCodeAnalysis = false)
             waitForCodeAnalysis(
                 currentProject,
                 checkNotNull(findFile("src/Contract.java", currentProject)),
@@ -95,7 +104,7 @@ class EditorVisualContractTest {
             val nativeBefore = bridge.configure()
             val setupDaemonBefore = bridge.daemonDiagnostics()
             try {
-                // One-file highlighting can finish while asynchronous JDK roots are still scanning.
+                // Opening the fixture can start another scan of the JDK roots.
                 // The standard Driver wait observes background indicators and stable smart mode.
                 waitForIndicators(currentProject, 5.minutes)
                 waitForCodeAnalysis(
@@ -103,16 +112,16 @@ class EditorVisualContractTest {
                     checkNotNull(findFile("src/Contract.java", currentProject)),
                     5.minutes,
                 )
-                waitFor(5.minutes, 100.milliseconds, "Project setup did not reach committed smart analysis") {
+                waitFor("Project setup did not reach committed smart analysis", 5.minutes, 100.milliseconds) {
                     bridge.daemonDiagnostics().startsWith("ready=true;")
                 }
             } finally {
                 Files.writeString(artifacts.resolve("setup-daemon-observed.txt"),
                     "beforeProjectReadiness:\n$setupDaemonBefore\nafterProjectReadiness:\n${bridge.daemonDiagnostics()}\n")
             }
-            val rootUi = this.ui
             ideFrame {
                 val editor = codeEditor()
+                val robot = Robot()
                 fun capture(name: String) {
                     var previous: BufferedImage? = null
                     var stable: BufferedImage? = null
@@ -122,15 +131,15 @@ class EditorVisualContractTest {
                     fun ready(state: String): Boolean = state.startsWith("ready=true;")
                     fun stamp(state: String): String = state.substringAfter(";stamp=").substringBefore(';')
                     try {
-                        waitFor(30.seconds, 250.milliseconds, "Editor pixels did not stabilize: $name") {
+                        waitFor("Editor pixels did not stabilize: $name", 30.seconds, 250.milliseconds) {
                             beforeDaemon = bridge.daemonDiagnostics()
                             if (!ready(beforeDaemon)) {
                                 previous = null
                                 false
                             } else {
-                                val raw = editor.getScreenshot()
-                                check(raw.width >= 220 && raw.height >= 240)
-                                val current = raw.getSubimage(0, 1, 220, 239)
+                                check(editor.getWidth() >= 220 && editor.getHeight() >= 240)
+                                val origin = editor.getLocationOnScreen()
+                                val current = robot.createScreenCapture(Rectangle(origin.x, origin.y + 1, 220, 239))
                                 afterDaemon = bridge.daemonDiagnostics()
                                 if (!ready(afterDaemon) || stamp(beforeDaemon) != stamp(afterDaemon)) {
                                     previous = null
@@ -161,7 +170,7 @@ class EditorVisualContractTest {
                 for (scenario in scenarios) {
                     val advisoryBefore = bridge.advisoryState().substringBefore(':').toInt()
                     bridge.scenario(scenario)
-                    waitFor(1.minutes, 100.milliseconds, "Visual contract markup not ready: $scenario") {
+                    waitFor("Visual contract markup not ready: $scenario", 1.minutes, 100.milliseconds) {
                         val state = bridge.state().split(':')
                         val tokens = state[6].toInt()
                         when (scenario) {
@@ -187,7 +196,7 @@ class EditorVisualContractTest {
                     )
                     if (scenario == "native-visuals-unmanaged") {
                         try {
-                            waitFor(1.minutes, 100.milliseconds, "Real painted guide did not deliver its native conflict advisory") {
+                            waitFor("Real painted guide did not deliver its native conflict advisory", 1.minutes, 100.milliseconds) {
                                 val advisory = bridge.advisoryState().split(':')
                                 advisory[0].toInt() > advisoryBefore && advisory[1] == "true" && advisory[2] == "false"
                             }
@@ -209,29 +218,29 @@ class EditorVisualContractTest {
 
                 // Exercise the registered real configurable, draft binding and Apply transaction.
                 bridge.scenario("native-highlight-suppressed")
-                waitFor(1.minutes, 100.milliseconds, "Managed native state not ready before opening Settings") {
+                waitFor("Managed native state not ready before opening Settings", 1.minutes, 100.milliseconds) {
                     bridge.settingsState() == "true:false:true:true" && bridge.state().split(':')[1].toInt() > 0
                 }
                 val advisoryBeforeSettings = bridge.advisoryState().substringBefore(':').toInt()
                 bridge.openSettings()
-                val settings = rootUi.settingsDialog()
+                val settings = settingsDialog()
                 settings.apply {
                     val manage = checkBox {
                         and(byClass("JBCheckBox"), byAccessibleName(MANAGE_NATIVE_LABEL))
                     }
-                    waitFor(30.seconds, 100.milliseconds, "Registered integration checkbox not ready") {
-                        manage.present() && manage.isVisible() && manage.isEnabled() && manage.isSelected()
+                    waitFor("Registered integration checkbox not ready", 30.seconds, 100.milliseconds) {
+                        manage.present() && manage.component.isShowing() && manage.isEnabled() && manage.isSelected()
                     }
-                    waitFor(30.seconds, 100.milliseconds, "Settings focus did not hide guides and retain token colors") {
+                    waitFor("Settings focus did not hide guides and retain token colors", 30.seconds, 100.milliseconds) {
                         val state = bridge.state().split(':')
                         state[7] == "false" && state[1].toInt() == 0 && state[6].toInt() > 0 && state[9].toInt() == 0
                     }
                     manage.click()
-                    waitFor(30.seconds, 100.milliseconds, "Integration checkbox draft did not change") { !manage.isSelected() }
+                    waitFor("Integration checkbox draft did not change", 30.seconds, 100.milliseconds) { !manage.isSelected() }
                     assertEquals("true:false:true:true", bridge.settingsState(), "A draft toggle must not commit before Apply")
                     val apply = x { byAccessibleName("Apply") }
                     try {
-                        waitFor(30.seconds, 100.milliseconds, "Settings Apply not enabled after an actual checkbox click") { apply.isEnabled() }
+                        waitFor("Settings Apply not enabled after an actual checkbox click", 30.seconds, 100.milliseconds) { apply.isEnabled() }
                     } catch (failure: Throwable) {
                         Files.writeString(artifacts.resolve("settings-draft-failure.txt"),
                             "selected=${manage.isSelected()}\napplyEnabled=${apply.isEnabled()}\n" +
@@ -239,16 +248,16 @@ class EditorVisualContractTest {
                         throw failure
                     }
                     apply.click()
-                    waitFor(30.seconds, 100.milliseconds, "Actual Settings Apply did not commit native restoration") {
+                    waitFor("Actual Settings Apply did not commit native restoration", 30.seconds, 100.milliseconds) {
                         !apply.isEnabled() && bridge.settingsState() == "false:$nativeBefore"
                     }
                     x { byAccessibleName("Cancel") }.click()
-                    waitFor(30.seconds, 100.milliseconds, "Settings dialog did not close") { notPresent() }
+                    waitFor("Settings dialog did not close", 30.seconds, 100.milliseconds) { notPresent() }
                 }
                 Files.writeString(artifacts.resolve("settings-focus-before.txt"), bridge.focusDiagnostics())
                 bridge.focusEditor(true)
                 try {
-                    waitFor(1.minutes, 100.milliseconds, "Applied integration change did not restore guides on focus alone") {
+                    waitFor("Applied integration change did not restore guides on focus alone", 1.minutes, 100.milliseconds) {
                         val state = bridge.state().split(':')
                         state[7] == "true" && state[1].toInt() > 0 && state[6].toInt() > 0 &&
                             bridge.settingsState() == "false:$nativeBefore"
@@ -263,7 +272,7 @@ class EditorVisualContractTest {
                     "state=${bridge.state()}\nsettings=${bridge.settingsState()}\nadvisory=${bridge.advisoryState()}\n" +
                         bridge.focusDiagnostics())
                 try {
-                    waitFor(1.minutes, 100.milliseconds, "Settings-restored native visuals did not deliver a new visible advisory episode") {
+                    waitFor("Settings-restored native visuals did not deliver a new visible advisory episode", 1.minutes, 100.milliseconds) {
                         val advisory = bridge.advisoryState().split(':')
                         advisory[0].toInt() > advisoryBeforeSettings && advisory[1] == "true" && advisory[2] == "false"
                     }
@@ -281,23 +290,23 @@ class EditorVisualContractTest {
 
                 bridge.scenario("all-components")
                 bridge.focusEditor(false)
-                waitFor(30.seconds, 100.milliseconds, "Focus loss retained active guide markup") {
+                waitFor("Focus loss retained active guide markup", 30.seconds, 100.milliseconds) {
                     val state = bridge.state().split(':')
                     state[7] == "false" && state[1].toInt() == 0 && state[6].toInt() > 0 && state[9].toInt() == 0
                 }
                 bridge.focusEditor(true)
-                waitFor(30.seconds, 100.milliseconds, "Focus restoration did not restore guide") {
+                waitFor("Focus restoration did not restore guide", 30.seconds, 100.milliseconds) {
                     val state = bridge.state().split(':')
                     state[7] == "true" && state[1].toInt() > 0
                 }
                 bridge.showEditor(false)
-                waitFor(30.seconds, 100.milliseconds, "Hidden editor retained plugin markup") {
+                waitFor("Hidden editor retained plugin markup", 30.seconds, 100.milliseconds) {
                     val state = bridge.state().split(':')
                     state[8] == "false" && state[1].toInt() == 0 && state[6].toInt() == 0 && state[9].toInt() == 0
                 }
                 bridge.showEditor(true)
                 bridge.focusEditor(true)
-                waitFor(1.minutes, 100.milliseconds, "Visible editor did not resume calculation and presentation") {
+                waitFor("Visible editor did not resume calculation and presentation", 1.minutes, 100.milliseconds) {
                     val state = bridge.state().split(':')
                     state[8] == "true" && state[7] == "true" && state[1].toInt() > 0 && state[6].toInt() > 0
                 }
@@ -306,7 +315,7 @@ class EditorVisualContractTest {
                         bridge.focusDiagnostics() + "\n" + bridge.markupDiagnostics())
                 try {
                     bridge.caretCycle()
-                    waitFor(1.minutes, 100.milliseconds, "Caret A/B/A did not restore markup with managed native brace decorations absent") {
+                    waitFor("Caret A/B/A did not restore markup with managed native brace decorations absent", 1.minutes, 100.milliseconds) {
                         bridge.state().split(':')[1].toInt() > 0 &&
                             bridge.settingsState() == "true:false:true:true" && bridge.nativeBraceCount() == 0
                     }
@@ -333,14 +342,14 @@ class EditorVisualContractTest {
                 // Selection identity and hidden markup cleanup are still checked in the selection EDT turn.
                 val tabObservations = mutableListOf<String>()
                 fun awaitSelectedTab() {
-                    waitFor(30.seconds, 100.milliseconds, "Selected tab did not restore its exact token markup") {
+                    waitFor("Selected tab did not restore its exact token markup", 30.seconds, 100.milliseconds) {
                         bridge.selectedTabReady()
                     }
                     tabObservations += "after-analysis:\n" + bridge.tabSwitchDiagnostics()
                 }
                 try {
                     tabObservations += bridge.prepareOtherTab()
-                    waitFor(1.minutes, 100.milliseconds, "Second tab did not warm normal token markup") {
+                    waitFor("Second tab did not warm normal token markup", 1.minutes, 100.milliseconds) {
                         bridge.otherTabReady()
                     }
                     tabObservations += bridge.returnToOriginalTab()
@@ -355,7 +364,7 @@ class EditorVisualContractTest {
                         tabObservations.joinToString("\n\n") + "\nlast/current:\n" + bridge.tabSwitchDiagnostics())
                 }
                 bridge.focusEditor(true)
-                waitFor(1.minutes, 100.milliseconds, "Tab return did not restore focused active presentation") {
+                waitFor("Tab return did not restore focused active presentation", 1.minutes, 100.milliseconds) {
                     val state = bridge.state().split(':')
                     state[7] == "true" && state[8] == "true" && state[1].toInt() > 0 &&
                         state[6].toInt() > 0 && state[9].toInt() == 2 && bridge.nativeBraceCount() == 0
@@ -370,7 +379,7 @@ class EditorVisualContractTest {
                 } finally {
                     Files.writeString(artifacts.resolve("indentation-cycle-synchronous.txt"), bridge.indentationDiagnostics())
                 }
-                waitFor(1.minutes, 100.milliseconds, "Body indentation round-trip did not restore active markup and native readiness") {
+                waitFor("Body indentation round-trip did not restore active markup and native readiness", 1.minutes, 100.milliseconds) {
                     val state = bridge.state().split(':')
                     state[7] == "true" && state[8] == "true" && state[1].toInt() > 0 &&
                         state[6].toInt() > 0 && state[9].toInt() == 2 && bridge.nativeBraceCount() == 0
@@ -382,14 +391,14 @@ class EditorVisualContractTest {
 
                 Files.writeString(artifacts.resolve("edit-start.txt"), java.time.Instant.now().toString())
                 val changedStamp = bridge.insertIndent()
-                waitFor(1.minutes, 100.milliseconds, "Edited guide was not repaired") {
+                waitFor("Edited guide was not repaired", 1.minutes, 100.milliseconds) {
                     val state = bridge.state().split(':')
                     state[0].toLong() == changedStamp && state[1].toInt() > 0
                 }
                 capture("edited-geometry")
                 assertTrue(!equalPixels(checkNotNull(captures["all-components"]), checkNotNull(captures["edited-geometry"])), "Closing indentation edit did not change guide geometry")
                 assertEquals(nativeBefore, bridge.disable(), "Native settings ownership must be released")
-                waitFor(30.seconds, 100.milliseconds, "Disable retained plugin markup") {
+                waitFor("Disable retained plugin markup", 30.seconds, 100.milliseconds) {
                     val state = bridge.state().split(':')
                     state[1].toInt() == 0 && state[6].toInt() == 0 && state[9].toInt() == 0
                 }
@@ -410,20 +419,20 @@ class EditorVisualContractTest {
     private fun required(name: String): Path = Path.of(checkNotNull(System.getProperty(name)) { "Missing $name" })
 
     private class PinnedInstaller : IdeInstaller {
-        override suspend fun install(ideInfo: IdeInfo): Pair<String, InstalledIde> = withContext(Dispatchers.IO) {
+        override fun install(ideInfo: IdeInfo): Pair<String, InstalledIde> {
             val platform = Path.of(checkNotNull(System.getProperty("visual.test.ide.path"))).toRealPath()
             val wrapper = Files.createTempDirectory(Path.of("build"), "driver-distribution-")
             Files.createSymbolicLink(wrapper.resolve("idea"), platform)
-            val installed = IdeDistributionFactory.installIDE(wrapper.toFile(), ideInfo.executableFileName)
-            check(installed.productCode == "IC" && installed.build == "242.26775.15")
+            val installed = DefaultIdeDistributionFactory.installIDE(wrapper, ideInfo.executableFileName)
+            check(installed.productCode == "IU" && installed.build == System.getProperty("visual.test.ide.build"))
             check(Files.isSameFile(installed.installationPath, platform))
-            installed.build to installed
+            return installed.build to installed
         }
     }
 
     companion object {
         private const val MANAGE_NATIVE_LABEL = "Adjust IntelliJ guide rendering while Bracket Pair Guides is enabled"
-        private const val ENVIRONMENT = "ideaIC-2024.2.6/linux-x64-xvfb96-darcula-scale1"
+        private val ENVIRONMENT = "ideaIU-${System.getProperty("visual.test.ide.version")}/linux-x64-xvfb96-darcula-scale1"
         private fun equalPixels(left: BufferedImage, right: BufferedImage): Boolean =
             left.width == right.width && left.height == right.height &&
                 left.getRGB(0, 0, left.width, left.height, null, 0, left.width)

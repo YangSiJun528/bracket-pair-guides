@@ -1,6 +1,7 @@
 # Check native highlighting and conflict notifications
 
-Run the ordinary development sandbox from the repository root:
+Launch IntelliJ IDEA 2026.3.1 from the repository root with the **Run Plugin**
+configuration or the following command.
 
 ```shell
 ./gradlew :plugin:runIde
@@ -25,9 +26,10 @@ the IDE when finished.
    its settings action. Rapidly move A/B/A, change source, hide the editor, and
    close it; obsolete native evidence must not show an advisory for the new
    editor episode.
-5. Edit indentation inside the active pair. Affected old guide geometry must
-   disappear promptly and repaired geometry must follow the new text. Switch
-   focus and hide/show the editor; stale active guides must not remain.
+5. Edit indentation inside the active pair. While the pair remains valid and the
+   viewport stays fixed, the last complete guide should stay visible until the
+   updated guide replaces it. Delete a bracket or move focus away. The active
+   guide should clear immediately.
 
 For pinned Linux captures and independent baseline review, follow
 [Run visual contracts](guide_visual_testing.md). A manual observation does not

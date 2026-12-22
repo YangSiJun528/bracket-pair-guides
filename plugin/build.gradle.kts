@@ -6,14 +6,21 @@ import org.gradle.jvm.toolchain.JavaLanguageVersion
 import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 import org.jetbrains.intellij.platform.gradle.tasks.BuildPluginTask
+import org.jetbrains.intellij.platform.gradle.tasks.PrepareSandboxTask
 import org.jetbrains.intellij.platform.gradle.tasks.TestIdeUiTask
 import org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask.FailureLevel
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
+import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
 
 plugins {
     id("org.jetbrains.kotlin.jvm")
     id("org.jetbrains.intellij.platform")
 }
+
+// Keep interactive development and Driver on the same stable release, independent of the compile SDK.
+val developmentIdeVersion = "2026.3.1"
+val developmentIdeBuild = "263.8311.190"
 
 val visualBridge = sourceSets.create("visualBridge") {
     compileClasspath += sourceSets.main.get().output + sourceSets.main.get().compileClasspath
@@ -57,7 +64,7 @@ val visualTestArtifactsDirectory = layout.buildDirectory.dir("visual-test-artifa
 val visualTestBaselinesDirectory = layout.projectDirectory.dir("src/visualTest/resources/baselines")
 val visualTestProjectDirectory = layout.buildDirectory.dir("visual-test-project")
 val visualTestJavaLauncher = javaToolchains.launcherFor {
-    languageVersion = JavaLanguageVersion.of(21)
+    languageVersion = JavaLanguageVersion.of(25)
 }
 val cleanVisualTestArtifacts = tasks.register<Delete>("cleanVisualTestArtifacts") {
     delete(visualTestArtifactsDirectory, visualTestProjectDirectory)
@@ -125,6 +132,16 @@ tasks.withType<JavaCompile>().configureEach {
     options.release.set(17)
 }
 
+// Driver 263 targets Java 25. The plugin and its in-IDE test bridge still target Java 17.
+tasks.named<JavaCompile>(visualTestSourceSet.compileJavaTaskName) {
+    javaCompiler.set(javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(25) })
+    options.release.set(25)
+}
+tasks.named<KotlinJvmCompile>(visualTestSourceSet.getCompileTaskName("kotlin")) {
+    kotlinJavaToolchain.toolchain.use(visualTestJavaLauncher)
+    compilerOptions.jvmTarget.set(JvmTarget.JVM_25)
+}
+
 dependencies {
     implementation(project(":analysis-model"))
     implementation(project(":editor-ui"))
@@ -143,7 +160,7 @@ dependencies {
         testFramework(TestFrameworkType.Platform)
         testFramework(
             TestFrameworkType.Starter,
-            version = "242.26775.15",
+            version = developmentIdeBuild,
             configurationName = "visualTestImplementation",
         )
     }
@@ -163,8 +180,8 @@ dependencies {
 listOf("visualTest", "captureVisualTestCandidates").forEach { taskName ->
     val captureCandidates = taskName == "captureVisualTestCandidates"
     intellijPlatformTesting.testIdeUi.register(taskName) {
-        type = IntelliJPlatformType.IntellijIdeaCommunity
-        version = "2024.2.6"
+        type = IntelliJPlatformType.IntellijIdea
+        version = developmentIdeVersion
 
         task {
             description = if (captureCandidates) {
@@ -175,10 +192,12 @@ listOf("visualTest", "captureVisualTestCandidates").forEach { taskName ->
             group = "verification"
             testClassesDirs = visualTestSourceSet.output.classesDirs
             classpath = visualTestSourceSet.runtimeClasspath
-            useJUnitPlatform()
+            useJUnitPlatform { includeEngines("junit-jupiter") }
             filter { excludeTestsMatching("*.ManualQaLauncher") }
             javaLauncher.set(visualTestJavaLauncher)
             maxParallelForks = 1
+            systemProperty("visual.test.ide.version", developmentIdeVersion)
+            systemProperty("visual.test.ide.build", developmentIdeBuild)
             systemProperty(
                 "visual.test.artifacts.dir",
                 visualTestArtifactsDirectory.get().asFile.absolutePath,
@@ -200,6 +219,16 @@ listOf("visualTest", "captureVisualTestCandidates").forEach { taskName ->
             dependsOn(cleanVisualTestArtifacts)
         }
     }
+}
+
+// Reuse the Driver distribution and its bundled JVM, keeping runIde's own sandbox and plugin archive.
+val developmentIde = configurations.named("intellijPlatformDependency_visualTest")
+tasks.named<PrepareSandboxTask>("prepareSandbox_runIde") {
+    intelliJPlatformConfiguration.setFrom(developmentIde)
+}
+tasks.runIde {
+    intelliJPlatformConfiguration.setFrom(developmentIde)
+    jetbrainsRuntimeConfiguration.setFrom(configurations.named("jetbrainsRuntime_visualTest"))
 }
 
 val sdkOwners = listOf(project(":editor-ui"), project(":analysis-runtime"), project)

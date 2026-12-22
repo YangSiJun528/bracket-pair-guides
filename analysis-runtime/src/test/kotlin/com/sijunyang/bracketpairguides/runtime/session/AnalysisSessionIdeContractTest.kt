@@ -12,6 +12,7 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.ref.GCWatcher
 import com.sijunyang.bracketpairguides.model.AnalysisCoverage
+import com.sijunyang.bracketpairguides.model.OffsetRange
 import com.sijunyang.bracketpairguides.model.result.AnalysisResult
 import com.sijunyang.bracketpairguides.runtime.bootstrap.RuntimeGuideWorkFactory
 import com.sijunyang.bracketpairguides.runtime.capture.AnalysisCaptureObserver
@@ -28,6 +29,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import org.assertj.core.api.Assertions.assertThat
+import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
@@ -42,6 +45,7 @@ class AnalysisSessionIdeContractTest : BasePlatformTestCase() {
     private val entered = AtomicInteger()
     private val violation = AtomicReference<String?>()
     private var publications = 0
+    private var displayed = WeakReference<AnalysisResult>(null)
     private var onApply: ((AnalysisUpdate) -> Unit)? = null
     private var viewResponse = ViewApplication.APPLIED
     private val observer = object : AnalysisCaptureObserver() {
@@ -76,17 +80,20 @@ class AnalysisSessionIdeContractTest : BasePlatformTestCase() {
         GuideChange.CONFIGURATION,
         NativeInterest(0, false),
     )
-    private fun open(context: CoroutineContext = Dispatchers.Default) {
-        myFixture.configureByText("RuntimeContract.java", "class C {\n  void f() { }\n}")
+    private fun open(context: CoroutineContext = Dispatchers.Default, text: String = "class C {\n  void f() { }\n}") {
+        myFixture.configureByText("RuntimeContract.java", text)
         parentJob = SupervisorJob()
         factory = RuntimeGuideWorkFactory(CoroutineScope(parentJob + context + observer))
         work = factory.attach(
             myFixture.editor,
             object : GuideView {
+                override fun isApplied(result: AnalysisResult): Boolean = displayed.get() === result
+
                 override fun applyAnalysis(update: AnalysisUpdate): ViewApplication {
                     assertTrue(ApplicationManager.getApplication().isDispatchThread)
                     publications++
                     onApply?.invoke(update)
+                    if (viewResponse == ViewApplication.APPLIED) displayed = WeakReference(update.result)
                     return viewResponse
                 }
                 override fun applyRepair(update: RepairUpdate): ViewApplication = ViewApplication.APPLIED
@@ -117,6 +124,28 @@ class AnalysisSessionIdeContractTest : BasePlatformTestCase() {
         assertTrue("production worker did not settle", condition())
         assertNull(violation.get())
     }
+
+    fun testEmptyDocumentPublishesAnEmptyViewAndAcceptsTheFirstEdit() {
+        open(text = "")
+        work.reconcile(initial)
+        settle()
+
+        assertThat(publications).isOne()
+        val empty = (displayed.get() as AnalysisResult.Available).view
+        assertThat(empty.activePairAt(0)).isNull()
+        assertThat(empty.visibleTokens(OffsetRange(0, 0), 0, 10).size).isZero()
+
+        WriteCommandAction.runWriteCommandAction(project) {
+            myFixture.editor.document.insertString(0, "class C {}")
+        }
+        work.reconcile(initial.copy(revision = 1, guideRevision = 1, change = GuideChange.CONTENT))
+        settle()
+
+        assertThat(publications).isEqualTo(2)
+        val edited = (displayed.get() as AnalysisResult.Available).view
+        assertThat(edited.activePairAt(9)?.openOffset).isEqualTo(8)
+    }
+
     fun testReadsAreBackgroundAndPublicationIsEdtAndDuplicateDemandIsInert() {
         // The session must select a background dispatcher even when its caller supplies EDT.
         open(Dispatchers.EDT)
@@ -130,6 +159,86 @@ class AnalysisSessionIdeContractTest : BasePlatformTestCase() {
         assertEquals(count, entered.get())
         assertEquals(1, publications)
     }
+
+    private fun discardAppliedResult(): AnalysisResult {
+        open()
+        work.reconcile(initial)
+        await { publications == 1 }
+        settle()
+        val result = checkNotNull(displayed.get())
+        displayed.clear()
+        return result
+    }
+
+    fun testDiscardedViewReceivesTheAcceptedResultWithoutAnotherCapture() {
+        val original = discardAppliedResult()
+        val captures = entered.get()
+        var received: AnalysisUpdate? = null
+        onApply = { received = it }
+        val next = initial.copy(revision = 1, change = GuideChange.PRESENTATION)
+        work.reconcile(next)
+        work.refresh()
+        settle()
+        assertThat(received?.result).isSameAs(original)
+        assertThat(received?.demandRevision).isEqualTo(1L)
+        work.reconcile(next)
+        work.refresh()
+        settle()
+        assertThat(publications).isEqualTo(2)
+        assertThat(entered.get()).isEqualTo(captures)
+    }
+
+    fun testRefreshRetriesRejectedReapplicationWithoutRecapturing() {
+        val original = discardAppliedResult()
+        val captures = entered.get()
+        viewResponse = ViewApplication.OBSOLETE
+        work.refresh()
+        settle()
+        assertThat(publications).isEqualTo(2)
+        assertThat(displayed.get()).isNull()
+
+        viewResponse = ViewApplication.APPLIED
+        work.refresh()
+        settle()
+        assertThat(displayed.get()).isSameAs(original)
+        assertThat(entered.get()).isEqualTo(captures)
+    }
+
+    fun testReapplyingColorsDoesNotCertifyGuidePositionsForANewTabSize() {
+        val original = discardAppliedResult()
+        val captures = entered.get()
+        val settings = myFixture.editor.settings
+        val tabSize = settings.getTabSize(project)
+        try {
+            settings.setTabSize(if (tabSize == 2) 4 else 2)
+            work.reconcile(initial.copy(revision = 1, coverage = AnalysisCoverage(true, false, false)))
+            settle()
+            assertThat(displayed.get()).isSameAs(original)
+            assertThat(entered.get()).isEqualTo(captures)
+
+            work.reconcile(initial.copy(revision = 2))
+            settle()
+            assertThat(displayed.get()).isNotNull().isNotSameAs(original)
+            assertThat(entered.get()).isGreaterThan(captures)
+        } finally {
+            settings.setTabSize(tabSize)
+        }
+    }
+
+    fun testEnvironmentChangeDuringReapplicationRequiresFreshAnalysis() {
+        val original = discardAppliedResult()
+        val captures = entered.get()
+        onApply = {
+            onApply = null
+            invalidateFileTypeEnvironment()
+        }
+        work.refresh()
+        await { publications == 3 }
+        settle()
+        assertThat(displayed.get()).isNotNull().isNotSameAs(original)
+        assertThat(entered.get()).isGreaterThan(captures)
+    }
+
     fun testReentrantEditCannotAcceptOldResult() {
         open()
         var latest: AnalysisUpdate? = null
@@ -190,9 +299,13 @@ class AnalysisSessionIdeContractTest : BasePlatformTestCase() {
         var latestA: AnalysisUpdate? = null
         var latestB: AnalysisUpdate? = null
         fun view(receive: (AnalysisUpdate) -> Unit): GuideView = object : GuideView {
+            private var displayed: AnalysisResult? = null
+            override fun isApplied(result: AnalysisResult): Boolean = displayed === result
+
             override fun applyAnalysis(update: AnalysisUpdate): ViewApplication {
                 assertTrue(ApplicationManager.getApplication().isDispatchThread)
                 receive(update)
+                displayed = update.result
                 return ViewApplication.APPLIED
             }
             override fun applyRepair(update: RepairUpdate) = ViewApplication.APPLIED
@@ -418,6 +531,8 @@ class AnalysisSessionIdeContractTest : BasePlatformTestCase() {
         assertEquals(count, entered.get())
     }
     private class PayloadView(private val payload: ByteArray) : GuideView {
+        override fun isApplied(result: AnalysisResult): Boolean = false
+
         override fun applyAnalysis(update: AnalysisUpdate): ViewApplication {
             payload[0] = 1
             return ViewApplication.APPLIED

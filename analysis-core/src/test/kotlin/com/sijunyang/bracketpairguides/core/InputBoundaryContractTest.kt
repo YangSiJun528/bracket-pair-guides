@@ -2,6 +2,7 @@ package com.sijunyang.bracketpairguides.core
 
 import com.sijunyang.bracketpairguides.core.api.BracketCalculator
 import com.sijunyang.bracketpairguides.core.input.BracketInput
+import com.sijunyang.bracketpairguides.core.input.DocumentFacts
 import com.sijunyang.bracketpairguides.core.input.PrefixBatch
 import com.sijunyang.bracketpairguides.core.input.PrefixChunk
 import com.sijunyang.bracketpairguides.core.input.RepairRequest
@@ -16,6 +17,7 @@ import com.sijunyang.bracketpairguides.model.OffsetRange
 import com.sijunyang.bracketpairguides.model.result.AnalysisResult
 import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 import org.junit.Test
 
 class InputBoundaryContractTest {
@@ -52,6 +54,12 @@ class InputBoundaryContractTest {
 
     @Test fun anEmptyDocumentCanFinishWithoutAdvancing() = runBlocking<Unit> {
         assertThat(calculate(input(0) { batch(0, true) })).isInstanceOf(AnalysisResult.Available::class.java)
+    }
+
+    @Test fun aNonemptyDocumentCannotReportZeroLines() {
+        assertThatIllegalArgumentException().isThrownBy {
+            DocumentFacts(length = 1, lineCount = 0, tabSize = 4)
+        }
     }
 
     @Test fun fullGuideCaptureRejectsBeyondDocumentPrefixesWithoutAffectingLaterAnalysis() = runBlocking<Unit> {

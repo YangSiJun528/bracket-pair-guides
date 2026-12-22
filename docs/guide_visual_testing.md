@@ -4,10 +4,13 @@ Read [the rendering reference](reference_visual_testing.md) before changing
 Driver setup, fixture, scenarios or reviewed images. Use Linux x86-64; native
 macOS captures are not compatible with these baselines.
 
+Run Gradle with JDK 21. The Driver suite uses a JDK 25 toolchain, which Gradle
+can provision automatically.
+
 ## Compare against reviewed baselines
 
 ```sh
-export VISUAL_TEST_ENVIRONMENT=ideaIC-2024.2.6/linux-x64-xvfb96-darcula-scale1
+export VISUAL_TEST_ENVIRONMENT=ideaIU-2026.3.1/linux-x64-xvfb96-darcula-scale1
 export LANG=C.UTF-8 LC_ALL=C.UTF-8 TZ=UTC
 xvfb-run -a --auth-file "$HOME/.Xauthority" -s '-screen 0 1920x1080x24 -dpi 96 -nolisten tcp' ./gradlew :plugin:visualTest
 ```
@@ -48,7 +51,7 @@ round-trip. The guide must survive both commands before asynchronous publication
 can run, the event coordinates must correspond to real indentation edits, and
 restored text/pixels must match the original fixture. Preserve the failure with
 the pre-fix production code; do not replace the actions with direct text insertion
-or remove the closing-line provisional-retention and eventual-position assertions.
+or remove the closing-line renderer identity and immediate-position assertions.
 
 ## Prepare new baseline candidates
 
@@ -61,7 +64,7 @@ xvfb-run -a --auth-file "$HOME/.Xauthority" -s '-screen 0 1920x1080x24 -dpi 96 -
 This command produces candidates in the artifacts directory and does not
 establish comparison success. Review all twelve images for the expected geometry,
 current repair and native restoration. In particular, verify that the closing
-indentation edit retains its renderer before repair moves the active guide from column 8 to 10; a text-only movement
+indentation edit retains its renderer and moves the active guide from column 8 to 10 inside the write command. A text-only movement
 is not sufficient. Default/custom palette images must contain identical component
 choices, width and opacity while showing the intended independent colors.
 The same run must also pass the real Settings checkbox/Apply/focus transaction
@@ -69,7 +72,7 @@ and public native-conflict notification/balloon observations; captured images al
 do not replace those contracts. Investigate unexpected pixel changes;
 do not weaken equality or automatically copy candidates to make a failure pass.
 After review, copy the accepted images to
-`plugin/src/visualTest/resources/baselines/ideaIC-2024.2.6/linux-x64-xvfb96-darcula-scale1/`
+`plugin/src/visualTest/resources/baselines/ideaIU-2026.3.1/linux-x64-xvfb96-darcula-scale1/`
 using scenario names without the `-actual` suffix. Record the source revision,
 environment and review decision, then run comparison again.
 
