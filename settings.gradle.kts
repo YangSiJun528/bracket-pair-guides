@@ -22,6 +22,13 @@ plugins {
 dependencyResolutionManagement {
     repositories {
         mavenCentral()
+        // Keep automatic Verifier updates without querying Maven Central for its version list (#140).
+        exclusiveContent {
+            forRepository {
+                maven("https://packages.jetbrains.team/maven/p/intellij-plugin-verifier/intellij-plugin-verifier")
+            }
+            filter { includeModule("org.jetbrains.intellij.plugins", "verifier-cli") }
+        }
         intellijPlatform {
             defaultRepositories()
         }
