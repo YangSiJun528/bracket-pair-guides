@@ -197,7 +197,7 @@ jobs:
         with:
           name: benchmark-job-reference
           path: reference
-      - uses: bencherdev/bencher@c6b42f11edb51a77f1df038b1b5a9f0108a03d2b # v0.6.21
+      - uses: bencherdev/bencher@b17f70b15606e3ff45fc2b7b6b31cb7aa92289c5 # v0.6.22
         with:
           version: 0.6.12
       - name: Build offline measurement image
