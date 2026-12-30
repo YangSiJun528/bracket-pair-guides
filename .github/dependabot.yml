@@ -8,6 +8,10 @@ updates:
     directory: "/"
     schedule:
       interval: "daily"
+    groups:
+      gradle-updates:
+        applies-to: version-updates
+        patterns: ["*"]
     ignore:
       # Kotlin 2.4+ no longer supports the Kotlin 1.9 language version used by
       # the minimum supported IntelliJ Platform.
@@ -18,3 +22,7 @@ updates:
     directory: "/"
     schedule:
       interval: "daily"
+    groups:
+      github-actions-updates:
+        applies-to: version-updates
+        patterns: ["*"]

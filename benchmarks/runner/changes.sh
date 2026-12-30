@@ -25,7 +25,7 @@ if [[ -n "${comparison:-}" ]]; then
   git diff --name-only --no-renames -z "$comparison" -- > "$changed"
   while IFS= read -r -d '' path; do
     case "$path" in
-      analysis-model/src/main/*|analysis-core/src/main/*|editor-ui/src/main/*|analysis-runtime/src/main/*|plugin/src/main/*|benchmarks/src/*|benchmarks/runner/*|build-logic/*|tools/pure-build/*|gradle/*|gradlew|gradle.properties|*.gradle.kts|.github/workflows/benchmark-jobs.yml) required=true ;;
+      analysis-model/src/main/*|analysis-core/src/main/*|editor-ui/src/main/*|analysis-runtime/src/main/*|plugin/src/main/*|benchmarks/src/*|benchmarks/runner/*|build-logic/*|tools/pure-build/*|gradle/*|gradlew|gradle.properties|*.gradle.kts|.github/workflows/benchmark-jobs.yml|.github/workflows/benchmark-pr.yml) required=true ;;
     esac
   done < "$changed"
 fi

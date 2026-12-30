@@ -2,10 +2,10 @@ name: Benchmark Jobs
 on:
   push:
     branches: [ main ]
-  pull_request:
-    # Always report Benchmark Gate. Path filtering happens inside the workflow.
-    # Reevaluate labels and draft state so they cannot leave a stale gate result.
-    types: [ opened, synchronize, reopened, ready_for_review, converted_to_draft, labeled, unlabeled ]
+  workflow_call:
+    secrets:
+      BENCHER_API_KEY:
+        required: false
   workflow_dispatch:
     inputs:
       seed_main_baseline:
@@ -18,7 +18,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  # Keep queued PR measurements instead of replacing the single pending run.
+  # Preserve every push and manual run. The PR caller cancels superseded runs.
   queue: max
   cancel-in-progress: false
 

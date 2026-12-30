@@ -1,0 +1,33 @@
+name: PR Benchmarks
+on:
+  pull_request:
+    # Reevaluate labels and draft state so they cannot leave a stale gate result.
+    types: [ opened, synchronize, reopened, ready_for_review, converted_to_draft, labeled, unlabeled ]
+
+permissions: {}
+
+# Keep this group distinct from the called workflow's queue.
+concurrency:
+  group: benchmark-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  benchmarks:
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
+    uses: ./.github/workflows/benchmark-jobs.yml
+    secrets:
+      BENCHER_API_KEY: ${{ secrets.BENCHER_API_KEY }}
+
+  # Called jobs have prefixed check names. Branch protection requires this exact name.
+  gate:
+    name: Benchmark Gate
+    needs: benchmarks
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require the benchmark workflow to pass
+        run: test "${{ needs.benchmarks.result }}" = success
